@@ -58,12 +58,12 @@ export class TitleScene extends Phaser.Scene
         }
 
         // Title typography
-        this.add.text(width / 2, height * 0.26, 'AFTER DARK', {
+        this.add.text(width / 2, height * 0.26, 'SEE YOU AT DARK', {
             fontFamily: 'Georgia, serif',
-            fontSize: '64px',
+            fontSize: '52px',
             fontStyle: 'bold',
             color: '#f5f1e8',
-            letterSpacing: 12,
+            letterSpacing: 8,
             shadow: { offsetX: 0, offsetY: 3, color: '#000000', blur: 10, fill: true }
         }).setOrigin(0.5);
 

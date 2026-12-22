@@ -104,7 +104,7 @@ export class EndingScene extends Phaser.Scene
             this.scene.start('GameScene');
         });
 
-        this.makeButton(width / 2 + 115, height * 0.80, 'TITLE SCREEN', 0x6f7894, () =>
+        this.makeButton(width / 2 + 115, height * 0.80, 'HOME', 0x6f7894, () =>
         {
             this.scene.start('TitleScene');
         });

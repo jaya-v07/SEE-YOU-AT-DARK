@@ -1,7 +1,7 @@
 {
-  "name": "after-dark",
+  "name": "see-you-at-dark",
   "version": "1.0.0",
-  "description": "AFTER DARK — 2D psychological horror game about women's safety in Indian cities",
+  "description": "SEE YOU AT DARK — 2D psychological horror game about women's safety in Indian cities",
   "type": "module",
   "scripts": {
     "dev": "vite",

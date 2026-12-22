@@ -1,4 +1,4 @@
-# Implementation Plan — AFTER DARK
+# Implementation Plan — SEE YOU AT DARK
 
 Build order following vertical, testable slices:
 

@@ -1,4 +1,4 @@
-# Spec: AFTER DARK — V1
+# Spec: SEE YOU AT DARK — V1
 
 ## Objective
 A playable, single-level 2D top-down psychological horror game about women's safety in Indian cities at night. The player walks home from a Metro station at 11:42 PM to her apartment gate while managing flashlight battery, rising stress, route choices, and three environmental encounters.
