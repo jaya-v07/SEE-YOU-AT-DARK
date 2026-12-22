@@ -18,7 +18,7 @@ const config = {
     render: {
         antialias: true,
         sdfShapes: true,
-        maxLights: 28
+        maxLights: 44
     },
     physics: {
         default: 'arcade',
