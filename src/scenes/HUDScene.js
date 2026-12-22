@@ -112,20 +112,27 @@ export class HUDScene extends Phaser.Scene
         this.stressColorPanicked = Phaser.Display.Color.IntegerToColor(UI_COLORS.stressPanicked);
         this.applyStressVisuals(this.displayStress);
 
-        // ---- TOP-RIGHT: Time, Phone Battery, Torch/Audio Status ----
+        // ---- TOP-RIGHT: Time, Gate Lock Timer, Phone Battery, Torch/Audio Status ----
         const rightX = width - mx;
         const rightGfx = this.add.graphics().setDepth(UI_DEPTH.hud - 1);
         rightGfx.fillStyle(0x07090e, 0.56);
-        rightGfx.fillRect(rightX - 188, my - 4, 188, 72);
+        rightGfx.fillRect(rightX - 216, my - 4, 216, 72);
         rightGfx.lineStyle(2, UI_COLORS.borderFocus, 0.72);
         rightGfx.lineBetween(rightX, my - 4, rightX, my + 68);
 
         this.clockText = this.add.text(rightX - 12, my + 1, '11:42 PM', {
             fontFamily: UI_FONTS.mono,
-            fontSize: '14px',
+            fontSize: '13.5px',
             color: '#f2eee5',
-            letterSpacing: 1.4
+            letterSpacing: 1.2
         }).setOrigin(1, 0).setDepth(UI_DEPTH.hud);
+
+        this.lockTimerText = this.add.text(rightX - 204, my + 4, 'LOCK 4:00', {
+            fontFamily: UI_FONTS.mono,
+            fontSize: '9.5px',
+            color: '#b8bdd0',
+            letterSpacing: 1.0
+        }).setOrigin(0, 0).setDepth(UI_DEPTH.hud);
 
         // Segmented battery icon (5 segments) + numeric %
         this.batteryPctText = this.add.text(rightX - 52, my + 24, '100%', {
@@ -216,6 +223,7 @@ export class HUDScene extends Phaser.Scene
             onRestart: () =>
             {
                 this.setPaused(false);
+                this.gameScene.suppressHudStop = true;
                 this.gameScene.scene.restart({ resumeCheckpoint: false });
             },
             onMainMenu: () =>
@@ -270,7 +278,7 @@ export class HUDScene extends Phaser.Scene
             // Zone
             this.zoneText.setText(data.zoneLabel);
             this.zoneText.setColor(
-                data.inSafeLight ? UI_COLORS.css.textSafe
+                data.inSafeLight || data.zoneLabel === 'POPULATED BAZAAR' ? UI_COLORS.css.textSafe
                     : data.zoneLabel === 'POWER CUT' ? UI_COLORS.css.textDanger
                         : UI_COLORS.css.textAmber
             );
@@ -278,12 +286,22 @@ export class HUDScene extends Phaser.Scene
             // Stress target (animated smoothly in update())
             this.targetStress = s;
 
-            // Time
-            const extraMins = Math.floor(data.elapsedSec / 20);
+            // Time & Gate Lock countdown
+            const extraMins = Math.floor(data.elapsedSec / 25);
             const totalMins = 42 + extraMins;
             const hour = totalMins >= 60 ? 12 : 11;
             const min = totalMins % 60;
             this.clockText.setText(`${hour}:${String(min).padStart(2, '0')} ${hour === 12 ? 'AM' : 'PM'}`);
+
+            const rem = Math.max(0, Math.round(data.timeRemaining ?? 240));
+            const remM = Math.floor(rem / 60);
+            const remS = rem % 60;
+            this.lockTimerText.setText(`LOCK ${remM}:${String(remS).padStart(2, '0')}`);
+            this.lockTimerText.setColor(
+                rem <= 20 ? UI_COLORS.css.textDanger
+                    : rem <= 60 ? UI_COLORS.css.textAmber
+                        : '#b8bdd0'
+            );
 
             // Segmented battery
             this.batteryPctText.setText(`${Math.round(b)}%`);
