@@ -9,9 +9,9 @@ body {
     width: 100%;
     height: 100%;
     overflow: hidden;
-    background: #06070c;
-    color: #e8e6e1;
-    font-family: 'Segoe UI', system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+    background: #08090c;
+    color: #e8e3d9;
+    font-family: system-ui, -apple-system, 'Segoe UI', BlinkMacSystemFont, sans-serif;
 }
 
 #app {
@@ -20,7 +20,7 @@ body {
     display: flex;
     align-items: center;
     justify-content: center;
-    background: radial-gradient(circle at 50% 45%, #111526 0%, #06070c 72%);
+    background: #08090c;
 }
 
 #game-container {
@@ -33,6 +33,9 @@ body {
 
 #game-container canvas {
     display: block;
-    box-shadow: 0 24px 80px rgba(0, 0, 0, 0.85);
-    border: 1px solid rgba(255, 255, 255, 0.06);
+    border: 1px solid #1b1e26;
+}
+
+#game-container canvas:focus {
+    outline: none;
 }

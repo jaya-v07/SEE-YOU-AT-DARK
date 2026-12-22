@@ -97,9 +97,9 @@ export const BUILDINGS = [
 
 // Decorative non-colliding landmarks & world signage
 export const SIGNS = [
-    { x: 260, y: 1660, text: 'METRO EXIT  •  11:42 PM', color: '#a9d5ff' },
+    { x: 260, y: 1660, text: 'METRO EXIT', color: '#a9d5ff' },
     { x: 280, y: 1015, text: '↑ GALI (SHORTCUT)', color: '#c4b8ab' },
-    { x: 560, y: 1175, text: 'MAIN ROAD (LIT) →', color: '#ffd59a' },
+    { x: 560, y: 1148, text: 'MAIN ROAD (LIT) →', color: '#ffd59a' },
     { x: 430, y: 765, text: 'DEAD END', color: '#a9918b' },
     { x: 1380, y: 1385, text: 'ATM 24×7', color: '#5be3f5' },
     { x: 2050, y: 980, text: 'MAIN ROAD ↑', color: '#ffd59a' },

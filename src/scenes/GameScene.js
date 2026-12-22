@@ -19,6 +19,7 @@ import {
     TRIGGER_ZONES
 } from '../systems/MapData.js';
 import { AudioSystem } from '../systems/AudioSystem.js';
+import { loadSettings, loadCheckpoint, saveCheckpoint } from '../ui/SaveStore.js';
 
 export class GameScene extends Phaser.Scene
 {
@@ -27,24 +28,33 @@ export class GameScene extends Phaser.Scene
         super('GameScene');
     }
 
-    init ()
+    init (data)
     {
+        const resume = data?.resumeCheckpoint ? loadCheckpoint() : null;
+        this.checkpoint = resume;
+        this.settings = loadSettings();
+        this.uiPaused = false;
+        this.uiBlocked = false;
+
         // Reset per-run state in init() so restarts are always clean
-        this.battery = 100;
-        this.stress = 12;
-        this.peakStress = 12;
+        this.battery = resume?.battery ?? 100;
+        this.stress = resume?.stress ?? 12;
+        this.peakStress = resume?.peakStress ?? this.stress;
         this.flashlightOn = true;
         this.lowBatteryWarned = false;
         this.deadBatteryWarned = false;
         this.highStressWarned = false;
-        this.elapsedSec = 0;
+        this.elapsedSec = resume?.elapsedSec ?? 0;
         this.gameEnded = false;
 
         this.aimAngle = -Math.PI / 2;
         this.pointerMoved = false;
+        this.lastPointerPos = null;
+        this.moveVelX = 0;
+        this.moveVelY = 0;
 
-        this.primaryRoute = 'Uncommitted';
-        this.secondaryRoute = 'Standard';
+        this.primaryRoute = resume?.primaryRoute ?? 'Uncommitted';
+        this.secondaryRoute = resume?.secondaryRoute ?? 'Standard';
         this.encountersTriggered = new Set();
         this.notesShown = new Set();
 
@@ -70,6 +80,8 @@ export class GameScene extends Phaser.Scene
 
         this.audio = new AudioSystem();
         this.audio.unlock();
+        this.audio.setVolume(this.settings.volume ?? 0.75);
+        this.audio.setMuted(Boolean(this.settings.muted));
 
         // Physics & Camera bounds
         this.physics.world.setBounds(0, 0, WORLD_WIDTH, WORLD_HEIGHT);
@@ -90,6 +102,44 @@ export class GameScene extends Phaser.Scene
         this.setupCamera();
         this.setupInput();
 
+        // Listen to UI overlay events from HUDScene
+        const onModalState = ({ paused, blocked }) =>
+        {
+            this.uiPaused = Boolean(paused);
+            this.uiBlocked = Boolean(blocked);
+            this.resetInputKeys();
+            if (this.uiPaused && this.player?.body)
+            {
+                this.moveVelX = 0;
+                this.moveVelY = 0;
+                this.player.setVelocity(0, 0);
+                this.player.anims?.play('player_idle', true);
+                this.saveCurrentCheckpoint();
+            }
+        };
+        const onSettingsChanged = (nextSettings) =>
+        {
+            this.settings = nextSettings;
+            if (this.audio)
+            {
+                this.audio.setVolume(nextSettings.volume ?? 0.75);
+                this.audio.setMuted(Boolean(nextSettings.muted));
+            }
+        };
+        const onEmergencyPing = (contact) =>
+        {
+            const relief = contact?.stressRelief ?? 5;
+            this.stress = Math.max(0, this.stress - relief);
+            this.audio?.playPickup();
+        };
+
+        this.events.on('ui-modal-state', onModalState);
+        this.events.on('settings-changed', onSettingsChanged);
+        this.events.on('emergency-ping', onEmergencyPing);
+
+        // Save initial checkpoint so Continue is available
+        this.saveCurrentCheckpoint();
+
         // Launch parallel HUD Scene cleanly
         if (!this.scene.isActive('HUDScene'))
         {
@@ -108,6 +158,30 @@ export class GameScene extends Phaser.Scene
         // Clean up external resources & parallel HUD on SHUTDOWN
         this.events.once(Phaser.Scenes.Events.SHUTDOWN, () =>
         {
+            this.events.off('ui-modal-state', onModalState);
+            this.events.off('settings-changed', onSettingsChanged);
+            this.events.off('emergency-ping', onEmergencyPing);
+            if (this.onWindowBlur)
+            {
+                window.removeEventListener('blur', this.onWindowBlur);
+                this.onWindowBlur = null;
+            }
+            if (this.onVisibilityChange)
+            {
+                document.removeEventListener('visibilitychange', this.onVisibilityChange);
+                this.onVisibilityChange = null;
+            }
+            if (this.onTorchKeyDown)
+            {
+                this.input.keyboard?.off('keydown-F', this.onTorchKeyDown);
+                this.onTorchKeyDown = null;
+            }
+            if (this.onMuteKeyDown)
+            {
+                this.input.keyboard?.off('keydown-M', this.onMuteKeyDown);
+                this.onMuteKeyDown = null;
+            }
+            this.resetInputKeys();
             if (this.audio)
             {
                 this.audio.destroy();
@@ -168,11 +242,11 @@ export class GameScene extends Phaser.Scene
         {
             markings.fillRect(500 + i * 22, 1140, 12, 46);
         }
-        // Subtle chalk-like route arrows at fork
-        markings.lineStyle(2, 0xe8c48e, 0.32);
-        markings.lineBetween(560, 1190, 625, 1190);
-        markings.lineBetween(615, 1182, 625, 1190);
-        markings.lineBetween(615, 1198, 625, 1190);
+        // Subtle chalk-like route arrows at fork (below MAIN ROAD sign to avoid crowding)
+        markings.lineStyle(2, 0xe8c48e, 0.34);
+        markings.lineBetween(560, 1228, 625, 1228);
+        markings.lineBetween(615, 1220, 625, 1228);
+        markings.lineBetween(615, 1236, 625, 1228);
         if (this.isWebGL) markings.setLighting(true);
 
         // Static walls & buildings group
@@ -318,11 +392,54 @@ export class GameScene extends Phaser.Scene
 
     buildPlayer ()
     {
-        this.player = this.physics.add.sprite(SPAWN_POINT.x, SPAWN_POINT.y, 'player');
+        const startX = this.checkpoint?.x ?? SPAWN_POINT.x;
+        const startY = this.checkpoint?.y ?? SPAWN_POINT.y;
+
+        // Register walking animations once from procedural 4-frame spritesheet
+        if (!this.anims.exists('player_idle'))
+        {
+            this.anims.create({
+                key: 'player_idle',
+                frames: [ { key: 'player_sheet', frame: 0 } ],
+                frameRate: 1,
+                repeat: 0
+            });
+        }
+        if (!this.anims.exists('player_walk'))
+        {
+            this.anims.create({
+                key: 'player_walk',
+                frames: [
+                    { key: 'player_sheet', frame: 1 },
+                    { key: 'player_sheet', frame: 2 },
+                    { key: 'player_sheet', frame: 3 },
+                    { key: 'player_sheet', frame: 0 }
+                ],
+                frameRate: 8,
+                repeat: -1
+            });
+        }
+        if (!this.anims.exists('player_hurry'))
+        {
+            this.anims.create({
+                key: 'player_hurry',
+                frames: [
+                    { key: 'player_sheet', frame: 1 },
+                    { key: 'player_sheet', frame: 2 },
+                    { key: 'player_sheet', frame: 3 },
+                    { key: 'player_sheet', frame: 0 }
+                ],
+                frameRate: 13,
+                repeat: -1
+            });
+        }
+
+        this.player = this.physics.add.sprite(startX, startY, 'player_sheet', 0);
         this.player.setDepth(14);
         this.player.setCollideWorldBounds(true);
         this.player.body.setCircle(TUNING.playerRadius, 9, 9);
         this.player.setRotation(this.aimAngle);
+        this.player.play('player_idle');
         if (this.isWebGL) this.player.setLighting(true);
 
         this.physics.add.collider(this.player, this.walls);
@@ -409,19 +526,87 @@ export class GameScene extends Phaser.Scene
         cam.fadeIn(500, 6, 7, 12);
     }
 
+    resetInputKeys ()
+    {
+        if (this.input?.keyboard)
+        {
+            this.input.keyboard.resetKeys();
+        }
+    }
+
     setupInput ()
     {
+        const { KeyCodes } = Phaser.Input.Keyboard;
         this.cursors = this.input.keyboard.createCursorKeys();
-        this.keys = this.input.keyboard.addKeys('W,A,S,D,F,M,SHIFT');
+        this.keys = this.input.keyboard.addKeys({
+            W: KeyCodes.W,
+            A: KeyCodes.A,
+            S: KeyCodes.S,
+            D: KeyCodes.D,
+            F: KeyCodes.F,
+            M: KeyCodes.M,
+            SHIFT: KeyCodes.SHIFT
+        });
 
-        this.input.on(Phaser.Input.Events.POINTER_MOVE, () =>
+        // Direct keydown handlers so instant taps (F / M) never get missed between frames
+        this.onTorchKeyDown = (event) =>
         {
-            this.pointerMoved = true;
+            if (event?.repeat || this.gameEnded || this.uiBlocked || this.uiPaused) return;
+            this.audio?.unlock();
+            this.toggleFlashlight();
+        };
+        this.onMuteKeyDown = (event) =>
+        {
+            if (event?.repeat || this.gameEnded || this.uiBlocked || this.uiPaused) return;
+            this.audio?.unlock();
+            const muted = this.audio?.toggleMute() ?? false;
+            this.events.emit('mute-changed', muted);
+        };
+        this.input.keyboard.on('keydown-F', this.onTorchKeyDown);
+        this.input.keyboard.on('keydown-M', this.onMuteKeyDown);
+
+        // Ensure canvas can hold keyboard focus right away when entering gameplay
+        const canvas = this.game?.canvas;
+        if (canvas)
+        {
+            if (!canvas.hasAttribute('tabindex'))
+            {
+                canvas.setAttribute('tabindex', '0');
+            }
+            canvas.focus({ preventScroll: true });
+        }
+
+        // Prevent stuck keys if tab loses focus or switches modals
+        this.onWindowBlur = () => this.resetInputKeys();
+        this.onVisibilityChange = () =>
+        {
+            if (document.hidden) this.resetInputKeys();
+        };
+        window.addEventListener('blur', this.onWindowBlur);
+        document.addEventListener('visibilitychange', this.onVisibilityChange);
+
+        this.input.on(Phaser.Input.Events.POINTER_MOVE, (pointer) =>
+        {
+            if (!this.lastPointerPos)
+            {
+                this.lastPointerPos = { x: pointer.x, y: pointer.y };
+                return;
+            }
+            if (Math.hypot(pointer.x - this.lastPointerPos.x, pointer.y - this.lastPointerPos.y) > 2)
+            {
+                this.pointerMoved = true;
+                this.lastPointerPos.x = pointer.x;
+                this.lastPointerPos.y = pointer.y;
+            }
         });
 
         this.input.on(Phaser.Input.Events.POINTER_DOWN, (pointer) =>
         {
-            if (this.gameEnded) return;
+            if (this.game?.canvas)
+            {
+                this.game.canvas.focus({ preventScroll: true });
+            }
+            if (this.gameEnded || this.uiBlocked) return;
             this.audio?.unlock();
             if (pointer.button === 0)
             {
@@ -529,67 +714,98 @@ export class GameScene extends Phaser.Scene
         return false;
     }
 
+    saveCurrentCheckpoint ()
+    {
+        if (this.gameEnded || !this.player) return;
+        saveCheckpoint({
+            x: Math.round(this.player.x),
+            y: Math.round(this.player.y),
+            battery: Math.round(this.battery),
+            stress: Math.round(this.stress),
+            peakStress: Math.round(this.peakStress),
+            elapsedSec: Math.round(this.elapsedSec),
+            primaryRoute: this.primaryRoute,
+            secondaryRoute: this.secondaryRoute
+        });
+    }
+
+    safeShake (duration, intensity)
+    {
+        if (this.settings?.screenShake === false) return;
+        this.cameras.main.shake(duration, intensity);
+    }
+
     update (time, delta)
     {
         if (this.gameEnded) return;
+        if (this.uiPaused)
+        {
+            this.player?.setVelocity(0, 0);
+            return;
+        }
 
         const dt = Math.min(delta / 1000, 0.05);
         this.elapsedSec += dt;
 
-        // 0. Instant key toggles (JustDown handles uppercase/lowercase & key objects cleanly)
-        if (Phaser.Input.Keyboard.JustDown(this.keys.F))
-        {
-            this.audio?.unlock();
-            this.toggleFlashlight();
-        }
-        if (Phaser.Input.Keyboard.JustDown(this.keys.M))
-        {
-            this.audio?.unlock();
-            const muted = this.audio?.toggleMute() ?? false;
-            this.events.emit('mute-changed', muted);
-        }
+        // 1. Movement (continuous WASD + Arrow keys, normalized diagonals, smooth accel/decel)
+        const left = Boolean(this.cursors.left?.isDown || this.keys.A?.isDown);
+        const right = Boolean(this.cursors.right?.isDown || this.keys.D?.isDown);
+        const up = Boolean(this.cursors.up?.isDown || this.keys.W?.isDown);
+        const down = Boolean(this.cursors.down?.isDown || this.keys.S?.isDown);
+        const hurrying = Boolean(this.keys.SHIFT?.isDown || this.cursors.shift?.isDown);
 
-        // 1. Movement
-        const left = this.cursors.left.isDown || this.keys.A.isDown;
-        const right = this.cursors.right.isDown || this.keys.D.isDown;
-        const up = this.cursors.up.isDown || this.keys.W.isDown;
-        const down = this.cursors.down.isDown || this.keys.S.isDown;
-        const hurrying = this.keys.SHIFT.isDown || this.cursors.shift.isDown;
+        let dirX = (right ? 1 : 0) - (left ? 1 : 0);
+        let dirY = (down ? 1 : 0) - (up ? 1 : 0);
+        const isMoving = dirX !== 0 || dirY !== 0;
 
-        let vx = (right ? 1 : 0) - (left ? 1 : 0);
-        let vy = (down ? 1 : 0) - (up ? 1 : 0);
-        const isMoving = vx !== 0 || vy !== 0;
+        let targetVx = 0;
+        let targetVy = 0;
 
         if (isMoving)
         {
-            const len = Math.hypot(vx, vy);
+            const len = Math.hypot(dirX, dirY);
             const speed = hurrying ? TUNING.playerHurrySpeed : TUNING.playerWalkSpeed;
-            vx = (vx / len) * speed;
-            vy = (vy / len) * speed;
-            this.walkBobPhase += dt * (hurrying ? 13 : 8);
+            targetVx = (dirX / len) * speed;
+            targetVy = (dirY / len) * speed;
+
             if (!this.pointerMoved)
             {
-                this.aimAngle = Math.atan2(vy, vx);
+                const desiredAngle = Math.atan2(targetVy, targetVx);
+                this.aimAngle = Phaser.Math.Angle.RotateTo(this.aimAngle, desiredAngle, 14 * dt);
             }
         }
 
-        this.player.setVelocity(vx, vy);
+        // Smooth frame-rate-independent velocity blend (responsive, never floaty)
+        const blend = 1 - Math.exp(-22 * dt);
+        this.moveVelX += (targetVx - this.moveVelX) * blend;
+        this.moveVelY += (targetVy - this.moveVelY) * blend;
+        if (!isMoving && Math.hypot(this.moveVelX, this.moveVelY) < 1.5)
+        {
+            this.moveVelX = 0;
+            this.moveVelY = 0;
+        }
 
-        // Aim toward mouse cursor when pointer has moved
+        this.player.setVelocity(this.moveVelX, this.moveVelY);
+
+        // Aim toward mouse cursor when pointer has actively moved
         if (this.pointerMoved)
         {
             const wp = this.cameras.main.getWorldPoint(
                 this.input.activePointer.x,
                 this.input.activePointer.y
             );
-            this.aimAngle = Math.atan2(wp.y - this.player.y, wp.x - this.player.x);
+            const pointerAngle = Math.atan2(wp.y - this.player.y, wp.x - this.player.x);
+            this.aimAngle = Phaser.Math.Angle.RotateTo(this.aimAngle, pointerAngle, 20 * dt);
         }
 
         this.player.setRotation(this.aimAngle);
 
-        // Subtle walk bob scale
-        const bob = isMoving ? Math.sin(this.walkBobPhase) * 0.035 : 0;
-        this.player.setScale(1 + bob, 1 - bob * 0.5);
+        // Play directional walking animation (fixed scale keeps Arcade circle collider rock-solid)
+        const targetAnim = isMoving ? (hurrying ? 'player_hurry' : 'player_walk') : 'player_idle';
+        if (this.player.anims.currentAnim?.key !== targetAnim)
+        {
+            this.player.play(targetAnim, true);
+        }
 
         // 2. Battery drain
         const drain = this.flashlightOn ? TUNING.batteryDrainOn : TUNING.batteryDrainIdle;
@@ -707,8 +923,10 @@ export class GameScene extends Phaser.Scene
         const sNorm = this.stress / 100;
         if (this.vignette)
         {
+            const vLevel = this.settings?.vignetteLevel ?? 1;
+            const vMult = vLevel === 0 ? 0.55 : vLevel === 2 ? 1.25 : 1.0;
             const pulse = sNorm > 0.45 ? Math.sin(this.flickerTimer * (3 + sNorm * 6)) * 0.08 : 0;
-            this.vignette.strength = Phaser.Math.Clamp(0.22 + sNorm * 0.56 + pulse, 0.18, 0.88);
+            this.vignette.strength = Phaser.Math.Clamp((0.22 + sNorm * 0.56 + pulse) * vMult, 0.14, 0.92);
             this.vignette.radius = Phaser.Math.Clamp(0.80 - sNorm * 0.24, 0.48, 0.82);
         }
         if (this.colorMatrix)
@@ -741,7 +959,11 @@ export class GameScene extends Phaser.Scene
                 zoneLabel: this.getZoneLabel(inSafeLight),
                 route: this.primaryRoute,
                 encountersCount: this.encountersTriggered.size,
-                muted: this.audio?.muted ?? false
+                muted: this.audio?.muted ?? false,
+                playerX: this.player.x,
+                playerY: this.player.y,
+                aimAngle: this.aimAngle,
+                blackout: this.blackoutActive
             });
         }
     }
@@ -759,11 +981,25 @@ export class GameScene extends Phaser.Scene
     {
         const { x, y } = this.player;
 
-        // Route choice thoughts
+        // Route choice interactive dialogue
         if (!this.notesShown.has('fork') && this.inZone(x, y, TRIGGER_ZONES.forkNote))
         {
             this.notesShown.add('fork');
-            this.showThought(THOUGHTS.fork, 4600);
+            this.events.emit('dialogue', {
+                speaker: 'ROUTE CHOICE',
+                text: THOUGHTS.fork,
+                choices: [
+                    {
+                        label: 'Take Main Road (East — Lit, longer)',
+                        onSelect: () => this.showThought('Stay under the avenue lights. Watch the ATM corner.', 3200)
+                    },
+                    {
+                        label: 'Cut through Shortcut Gali (North — Dark, faster)',
+                        onSelect: () => this.showThought('Keep the torch steady. Listen closely in the lane.', 3200)
+                    }
+                ]
+            });
+            this.saveCurrentCheckpoint();
         }
 
         if (!this.notesShown.has('atm') && this.inZone(x, y, TRIGGER_ZONES.atmNote))
@@ -832,7 +1068,7 @@ export class GameScene extends Phaser.Scene
     {
         this.showThought(THOUGHTS.chaiEncounter, 3800);
         this.audio?.playSting(0.85);
-        this.cameras.main.shake(320, 0.008);
+        this.safeShake(320, 0.008);
         this.stress = Math.min(100, this.stress + 16);
 
         const targetLamp = this.lamps.find((l) => l.encounterTarget === 'chai');
@@ -920,7 +1156,7 @@ export class GameScene extends Phaser.Scene
         this.showThought(THOUGHTS.galiEncounter, 4000);
         this.audio?.playLampPop();
         this.audio?.playSting(1.0);
-        this.cameras.main.shake(420, 0.011);
+        this.safeShake(420, 0.011);
         this.stress = Math.min(100, this.stress + 22);
 
         // Briefly clang a rolling gate shut behind player in the narrow lane
@@ -948,7 +1184,7 @@ export class GameScene extends Phaser.Scene
         this.showThought(THOUGHTS.finalBlackout, 4200);
         this.audio?.playLampPop();
         this.audio?.playSting(1.1);
-        this.cameras.main.shake(480, 0.012);
+        this.safeShake(480, 0.012);
         this.stress = Math.min(100, this.stress + 20);
 
         if (this.isWebGL)

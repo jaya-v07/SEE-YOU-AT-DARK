@@ -11,6 +11,7 @@ export class AudioSystem
         this.droneOsc = null;
         this.droneGain = null;
         this.muted = false;
+        this.volume = 0.75;
         this.started = false;
         this.footstepTimer = 0;
         this.heartbeatTimer = 0;
@@ -34,7 +35,7 @@ export class AudioSystem
 
             this.ctx = new AudioCtx();
             this.masterGain = this.ctx.createGain();
-            this.masterGain.gain.value = this.muted ? 0 : 0.42;
+            this.masterGain.gain.value = this.muted ? 0 : 0.42 * this.volume;
             this.masterGain.connect(this.ctx.destination);
 
             // Subtle urban night hum / drone
@@ -66,7 +67,16 @@ export class AudioSystem
         this.muted = muted;
         if (this.masterGain && this.ctx)
         {
-            this.masterGain.gain.setTargetAtTime(muted ? 0 : 0.42, this.ctx.currentTime, 0.04);
+            this.masterGain.gain.setTargetAtTime(muted ? 0 : 0.42 * this.volume, this.ctx.currentTime, 0.04);
+        }
+    }
+
+    setVolume (volume)
+    {
+        this.volume = Math.max(0, Math.min(1, volume));
+        if (this.masterGain && this.ctx && !this.muted)
+        {
+            this.masterGain.gain.setTargetAtTime(0.42 * this.volume, this.ctx.currentTime, 0.04);
         }
     }
 

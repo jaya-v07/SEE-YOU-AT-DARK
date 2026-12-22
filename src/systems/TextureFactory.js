@@ -68,35 +68,119 @@ export function buildProceduralTextures (scene)
         g.destroy();
     }
 
-    // Player top-down silhouette (facing right = angle 0)
+    // Helper to convert 0xRRGGBB integer to CSS hex string
+    const hex = (num) => `#${num.toString(16).padStart(6, '0')}`;
+
+    // Draw one frame of top-down player sprite (facing right = angle 0)
+    const drawPlayerFrame = (ctx, ox, stride, sway) =>
+    {
+        const cx = ox + 24;
+        const cy = 24;
+
+        // Ground drop shadow
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.45)';
+        ctx.beginPath();
+        ctx.ellipse(cx, cy + 4, 15, 11, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Boots / feet alternating for walking animation
+        const leftFootX = cx + 1 + stride;
+        const rightFootX = cx + 1 - stride;
+        ctx.fillStyle = '#1b1d24';
+        ctx.beginPath();
+        ctx.ellipse(leftFootX, cy - 8, 5.2, 3.3, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.beginPath();
+        ctx.ellipse(rightFootX, cy + 8, 5.2, 3.3, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Flowing dupatta scarf behind shoulders (sways subtly with stride)
+        ctx.fillStyle = hex(COLORS.playerDupatta);
+        ctx.globalAlpha = 0.95;
+        ctx.beginPath();
+        ctx.roundRect(ox + 6 - Math.abs(sway) * 0.5, cy - 12 + sway * 0.6, 11, 24, 5);
+        ctx.fill();
+        ctx.globalAlpha = 1;
+
+        // Backpack
+        ctx.fillStyle = '#283244';
+        ctx.beginPath();
+        ctx.roundRect(ox + 7, cy - 9 + sway * 0.25, 8, 18, 3);
+        ctx.fill();
+
+        // Shoulders / kurta (subtle twist with walking stride)
+        ctx.fillStyle = hex(COLORS.playerCloth);
+        ctx.beginPath();
+        ctx.roundRect(ox + 12, cy - 14 + sway * 0.2, 20, 28, 9);
+        ctx.fill();
+
+        // Left arm (subtle counter-swing)
+        ctx.fillStyle = hex(COLORS.playerCloth);
+        ctx.beginPath();
+        ctx.roundRect(ox + 20 - stride * 0.6, cy - 15, 10, 5.5, 2.5);
+        ctx.fill();
+        ctx.fillStyle = hex(COLORS.playerSkin);
+        ctx.beginPath();
+        ctx.arc(ox + 30 - stride * 0.6, cy - 12.2, 2.8, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Right arm & hand holding phone forward (steady torch aim)
+        ctx.fillStyle = hex(COLORS.playerCloth);
+        ctx.beginPath();
+        ctx.roundRect(ox + 22 + stride * 0.15, cy + 6.5, 12, 5.5, 2.5);
+        ctx.fill();
+        ctx.fillStyle = hex(COLORS.playerSkin);
+        ctx.beginPath();
+        ctx.arc(ox + 35, cy + 7.5, 3.2, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#ddeeff';
+        ctx.fillRect(ox + 36, cy + 5.5, 4, 6);
+
+        // Head
+        ctx.fillStyle = hex(COLORS.playerSkin);
+        ctx.beginPath();
+        ctx.arc(ox + 26, cy, 8, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Hair
+        ctx.fillStyle = hex(COLORS.playerHair);
+        ctx.beginPath();
+        ctx.arc(ox + 22, cy, 8, 0, Math.PI * 2);
+        ctx.fill();
+    };
+
+    // 4-frame top-down walking spritesheet (192 x 48, frames 0..3)
+    if (!scene.textures.exists('player_sheet'))
+    {
+        const frameW = 48;
+        const frameH = 48;
+        const canvas = scene.textures.createCanvas('player_sheet', frameW * 4, frameH);
+        const ctx = canvas.getContext();
+        ctx.clearRect(0, 0, frameW * 4, frameH);
+
+        // [stridePx, swayPx]
+        const poses = [
+            [ 0, 0 ],      // 0: idle / neutral
+            [ 5, -1.6 ],   // 1: left stride forward
+            [ 0, 0.4 ],    // 2: passing neutral
+            [ -5, 1.6 ]    // 3: right stride forward
+        ];
+
+        poses.forEach(([ stride, sway ], idx) =>
+        {
+            drawPlayerFrame(ctx, idx * frameW, stride, sway);
+            canvas.add(idx, 0, idx * frameW, 0, frameW, frameH);
+        });
+        canvas.refresh();
+    }
+
+    // Legacy single-frame 'player' texture kept for safety
     if (!scene.textures.exists('player'))
     {
-        const g = scene.make.graphics({ add: false });
-        // Drop shadow
-        g.fillStyle(0x000000, 0.45);
-        g.fillEllipse(24, 28, 30, 22);
-        // Shoulders / kurta
-        g.fillStyle(COLORS.playerCloth, 1);
-        g.fillRoundedRect(12, 10, 20, 28, 9);
-        // Dupatta scarf flowing slightly behind
-        g.fillStyle(COLORS.playerDupatta, 0.95);
-        g.fillRoundedRect(6, 12, 11, 24, 5);
-        // Backpack
-        g.fillStyle(0x283244, 1);
-        g.fillRoundedRect(7, 15, 8, 18, 3);
-        // Head
-        g.fillStyle(COLORS.playerSkin, 1);
-        g.fillCircle(26, 24, 8);
-        // Hair
-        g.fillStyle(COLORS.playerHair, 1);
-        g.fillCircle(22, 24, 8);
-        // Hand holding phone forward
-        g.fillStyle(COLORS.playerSkin, 1);
-        g.fillCircle(35, 31, 3.2);
-        g.fillStyle(0xddeeff, 1);
-        g.fillRect(36, 29, 4, 6);
-        g.generateTexture('player', 48, 48);
-        g.destroy();
+        const canvas = scene.textures.createCanvas('player', 48, 48);
+        const ctx = canvas.getContext();
+        drawPlayerFrame(ctx, 0, 0, 0);
+        canvas.refresh();
     }
 
     // Shadow figure (stalking silhouette)
