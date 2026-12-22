@@ -1,6 +1,7 @@
 import Phaser from 'phaser';
 import { UI_COLORS, UI_FONTS } from '../ui/theme.js';
 import { clearCheckpoint } from '../ui/SaveStore.js';
+import { getAudioSystem } from '../systems/AudioSystem.js';
 import { createPanelFrame } from '../ui/components/PanelFrame.js';
 import { MenuList } from '../ui/components/MenuList.js';
 
@@ -123,6 +124,7 @@ export class EndingScene extends Phaser.Scene
         const meta = getOutcomeMeta(this.summary.outcome);
 
         clearCheckpoint();
+        getAudioSystem().setMode('ending');
 
         this.cameras.main.setBackgroundColor(UI_COLORS.css.bgHex);
         this.cameras.main.fadeIn(500, 8, 9, 12);

@@ -1,6 +1,7 @@
 import Phaser from 'phaser';
 import { UI_COLORS, UI_FONTS } from '../ui/theme.js';
-import { hasCheckpoint, clearCheckpoint } from '../ui/SaveStore.js';
+import { hasCheckpoint, clearCheckpoint, loadSettings } from '../ui/SaveStore.js';
+import { getAudioSystem } from '../systems/AudioSystem.js';
 import { MenuList } from '../ui/components/MenuList.js';
 import { SettingsOverlay } from '../ui/components/SettingsOverlay.js';
 
@@ -61,8 +62,26 @@ export class TitleScene extends Phaser.Scene
 
         // Menu items
         const canContinue = hasCheckpoint();
+        const savedSettings = loadSettings();
+        this.audio = getAudioSystem();
+        this.audio.setVolume(savedSettings.volume ?? 0.75);
+        this.audio.setMuted(Boolean(savedSettings.muted));
+        this.audio.setMode('title');
+
+        this.unlockOnGesture = () =>
+        {
+            this.audio?.unlock();
+        };
+        this.input.on(Phaser.Input.Events.POINTER_DOWN, this.unlockOnGesture);
+        this.input.keyboard?.on('keydown', this.unlockOnGesture);
 
         this.settingsOverlay = new SettingsOverlay(this, {
+            onChange: (nextSettings) =>
+            {
+                this.audio?.unlock();
+                this.audio?.setVolume(nextSettings.volume ?? 0.75);
+                this.audio?.setMuted(Boolean(nextSettings.muted));
+            },
             onClose: () =>
             {
                 if (this.menu) this.menu.setEnabled(true);
@@ -137,6 +156,8 @@ export class TitleScene extends Phaser.Scene
 
         this.events.once(Phaser.Scenes.Events.SHUTDOWN, () =>
         {
+            this.input.off(Phaser.Input.Events.POINTER_DOWN, this.unlockOnGesture);
+            this.input.keyboard?.off('keydown', this.unlockOnGesture);
             this.menu?.destroy();
             this.settingsOverlay?.destroy();
         });
@@ -144,6 +165,8 @@ export class TitleScene extends Phaser.Scene
 
     startWalk (resumeCheckpoint)
     {
+        this.audio?.unlock();
+        this.audio?.playUiClick();
         this.menu?.setEnabled(false);
         this.cameras.main.fadeOut(380, 8, 9, 12);
         this.cameras.main.once(Phaser.Cameras.Scene2D.Events.FADE_OUT_COMPLETE, () =>

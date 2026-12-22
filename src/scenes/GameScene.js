@@ -20,7 +20,7 @@ import {
     TRIGGER_ZONES
 } from '../systems/MapData.js';
 import { generateRunPlan, formatRunSummaryTag } from '../systems/RunDirector.js';
-import { AudioSystem } from '../systems/AudioSystem.js';
+import { getAudioSystem } from '../systems/AudioSystem.js';
 import { loadSettings, loadCheckpoint, saveCheckpoint } from '../ui/SaveStore.js';
 
 export class GameScene extends Phaser.Scene
@@ -100,10 +100,11 @@ export class GameScene extends Phaser.Scene
         this.isWebGL = this.renderer.type === Phaser.WEBGL;
         buildProceduralTextures(this);
 
-        this.audio = new AudioSystem();
+        this.audio = getAudioSystem();
         this.audio.unlock();
         this.audio.setVolume(this.settings.volume ?? 0.75);
         this.audio.setMuted(Boolean(this.settings.muted));
+        this.audio.setMode('game');
 
         this.physics.world.setBounds(0, 0, WORLD_WIDTH, WORLD_HEIGHT);
 
@@ -154,6 +155,7 @@ export class GameScene extends Phaser.Scene
         {
             const relief = contact?.stressRelief ?? 5;
             this.stress = Math.max(0, this.stress - relief);
+            this.audio?.playPhoneBuzz(0.75, 1.15);
             this.audio?.playPickup();
         };
 
@@ -202,7 +204,7 @@ export class GameScene extends Phaser.Scene
             this.resetInputKeys();
             if (this.audio)
             {
-                this.audio.destroy();
+                this.audio.setMode('ending');
                 this.audio = null;
             }
             if (!this.suppressHudStop && this.scene.isActive('HUDScene'))
@@ -766,12 +768,12 @@ export class GameScene extends Phaser.Scene
         if (this.battery <= 0.1)
         {
             this.flashlightOn = false;
-            this.audio?.playClick();
+            this.audio?.playFlashlightClick(false);
             this.showThought(THOUGHTS.batteryDead, 2600);
             return;
         }
         this.flashlightOn = !this.flashlightOn;
-        this.audio?.playClick();
+        this.audio?.playFlashlightClick(this.flashlightOn);
     }
 
     recordRoute (label)
@@ -980,11 +982,13 @@ export class GameScene extends Phaser.Scene
         if (timeRemaining <= 60 && !this.timeWarned60)
         {
             this.timeWarned60 = true;
+            this.audio?.playPhoneBuzz(0.45, 0.85);
             this.showThought(THOUGHTS.timeWarning, 3400);
         }
         if (timeRemaining <= 20 && !this.timeWarned20)
         {
             this.timeWarned20 = true;
+            this.audio?.playPhoneBuzz(0.7, 1.05);
             this.showThought(THOUGHTS.timeCritical, 3400);
         }
         if (timeRemaining <= 0)
@@ -1058,29 +1062,46 @@ export class GameScene extends Phaser.Scene
         if (this.battery <= TUNING.batteryLowThreshold && !this.lowBatteryWarned && this.battery > 0)
         {
             this.lowBatteryWarned = true;
+            this.audio?.playPhoneBuzz(0.55, 0.9);
             this.showThought(THOUGHTS.batteryLow, 3800);
         }
         if (this.battery <= 0 && this.flashlightOn)
         {
             this.flashlightOn = false;
             this.deadBatteryWarned = true;
-            this.audio?.playClick();
+            this.audio?.playFlashlightClick(false);
             this.showThought(THOUGHTS.batteryDead, 3800);
         }
 
-        // 3. Lamps flickering
+        // 3. Lamps flickering & track nearest active lamp for electrical buzz
         this.flickerTimer += dt;
+        let nearestLamp = null;
         for (const l of this.lamps)
         {
-            if (!l.active) continue;
-            if (l.state === 'flicker')
+            let flickerOn = true;
+            if (l.active && l.state === 'flicker')
             {
                 const wave = Math.sin(this.flickerTimer * 9 + l.phase) * Math.sin(this.flickerTimer * 23 + l.phase * 2);
-                const on = wave > -0.58;
-                const mult = on ? (0.75 + Math.abs(wave) * 0.35) : 0.12;
+                flickerOn = wave > -0.58;
+                const mult = flickerOn ? (0.75 + Math.abs(wave) * 0.35) : 0.12;
                 if (l.light) l.light.setIntensity(l.baseIntensity * mult);
-                if (l.halo) l.halo.setAlpha(on ? 1 : 0.2);
-                l.bulb.setAlpha(on ? 1 : 0.25);
+                if (l.halo) l.halo.setAlpha(flickerOn ? 1 : 0.2);
+                l.bulb.setAlpha(flickerOn ? 1 : 0.25);
+            }
+            if (l.active)
+            {
+                const dist = Phaser.Math.Distance.Between(this.player.x, this.player.y, l.x, l.y);
+                if (!nearestLamp || dist < nearestLamp.distance)
+                {
+                    nearestLamp = {
+                        distance: dist,
+                        radius: l.radius,
+                        isFlicker: l.state === 'flicker',
+                        isActive: l.active,
+                        isAtm: l.id === 'atm_light',
+                        flickerOn
+                    };
+                }
             }
         }
 
@@ -1190,7 +1211,19 @@ export class GameScene extends Phaser.Scene
         }
 
         // 8. Audio update
-        this.audio?.update(dt, { isMoving, isHurrying: hurrying && isMoving, stress: this.stress });
+        const zoneLabel = this.getZoneLabel(inSafeLight, nearCrowd);
+        this.audio?.update(dt, {
+            isMoving,
+            isHurrying: hurrying && isMoving,
+            stress: this.stress,
+            inSafeLight,
+            nearCrowd,
+            zoneLabel,
+            blackoutActive: this.blackoutActive,
+            nearestShadowDist,
+            nearestLamp,
+            paused: this.uiPaused
+        });
 
         // 9. Emit HUD state (~15 Hz)
         this.hudEmitTimer -= dt;
@@ -1208,7 +1241,7 @@ export class GameScene extends Phaser.Scene
                 timeRemaining,
                 distanceMeters: Math.max(0, Math.round(distPx / 18)),
                 gateAngle,
-                zoneLabel: this.getZoneLabel(inSafeLight, nearCrowd),
+                zoneLabel,
                 route: this.primaryRoute,
                 encountersCount: this.encountersLog.length,
                 muted: this.audio?.muted ?? false,
@@ -1491,6 +1524,7 @@ export class GameScene extends Phaser.Scene
         const isScooter = this.runPlan.vehicleType === 'scooter';
         this.showThought(isScooter ? THOUGHTS.scooterEncounter : THOUGHTS.autoEncounter, 3200);
         this.audio?.playSting(0.65);
+        this.audio?.playMotorcyclePass({ close: true, panFrom: 0.85, panTo: -0.85, durationSec: 10.5 });
 
         this.autoState.active = true;
         this.autoState.phase = 'approach';
@@ -1580,6 +1614,7 @@ export class GameScene extends Phaser.Scene
     triggerCrossTrafficEncounter ()
     {
         this.showThought('Headlights cutting through the cross-street lane. Keep to the edge.', 3400);
+        this.audio?.playMotorcyclePass({ close: true, panFrom: 0.9, panTo: -0.9, durationSec: 9.0 });
         this.crossVehicle.active = true;
         this.crossVehicle.sprite.setPosition(2860, 945).setAngle(180).setVisible(true);
         if (this.crossVehicle.light) this.crossVehicle.light.setVisible(true);
@@ -1747,6 +1782,7 @@ export class GameScene extends Phaser.Scene
         this.showThought(THOUGHTS.galiEncounter, 3800);
         this.audio?.playLampPop();
         this.audio?.playSting(1.0);
+        this.audio?.playDogsBark({ gainMult: 0.48, pan: -0.55, close: true });
         this.safeShake(380, 0.01);
         this.stress = Math.min(100, this.stress + 18);
 
@@ -1776,6 +1812,11 @@ export class GameScene extends Phaser.Scene
         this.showThought(variant === 'brownout' ? THOUGHTS.finalBrownout : THOUGHTS.finalBlackout, 4200);
         this.audio?.playLampPop();
         this.audio?.playSting(variant === 'brownout' ? 0.75 : 1.1);
+        this.audio?.playPhoneBuzz(0.85, 1.0);
+        if (variant !== 'brownout')
+        {
+            this.audio?.playDogsBark({ gainMult: 0.40, pan: 0.65, close: false });
+        }
         this.safeShake(variant === 'brownout' ? 240 : 440, variant === 'brownout' ? 0.006 : 0.011);
         this.stress = Math.min(100, this.stress + (variant === 'brownout' ? 10 : 18));
 

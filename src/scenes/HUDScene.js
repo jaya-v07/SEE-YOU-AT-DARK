@@ -191,7 +191,19 @@ export class HUDScene extends Phaser.Scene
         });
 
         this.phone = new SmartphoneOverlay(this, {
-            onToggle: () => this.emitModalState(),
+            onToggle: (isOpen) =>
+            {
+                if (isOpen)
+                {
+                    this.gameScene.audio?.unlock();
+                    this.gameScene.audio?.playPhoneBuzz(0.32, 0.75);
+                }
+                else
+                {
+                    this.gameScene.audio?.playUiClick();
+                }
+                this.emitModalState();
+            },
             onEmergencyPing: (contact) =>
             {
                 this.gameScene.events.emit('emergency-ping', contact);
