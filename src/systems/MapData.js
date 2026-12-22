@@ -1,177 +1,238 @@
 import { WORLD_WIDTH, WORLD_HEIGHT, COLORS } from '../config/constants.js';
 
 /**
- * Top-down Indian city neighborhood ("The Last Mile Home")
- * World: 2400 x 1800
+ * Extended top-down Indian city neighborhood ("Chapter 01: The Last Mile")
+ * World: 3400 x 2100
  *
- * Layout overview (y grows DOWN):
+ * Three primary routes from the 3-Way Junction (Chai Tapri):
+ *   1. SHORTCUT GALI (North)     — shortest, darkest, narrow alleys + powerbank alcove
+ *   2. COMMERCIAL STREET (Center)— medium, populated crowd + shops + passing traffic
+ *   3. MAIN ROAD (South-East)    — longest, widest, best lit + ATM 24x7 safe zone
  *
- *   [ Apartment Block ]   [ PARK EDGE (dim) ]   [ HOME GATE (2120, 220) ]
- *          |                       |                        ^
- *          |               [ Service Lane ]                 | (Final Blackout Stretch)
- *          |                       |                        |
- *   [ SHORTCUT GALI ] --- [ Upper Crossing ] -------- [ Main Road North ]
- *          ^                       ^                        ^
- *          |  (risky, dark,        |                        | (safer, lit, longer,
- *          |   battery pickup)     |                        |  ATM + Auto encounter)
- *          |                       |                        |
- *   [ Chai Tapri & Fork ] ----------------------------------+
- *          ^
- *          |
- *   [ METRO EXIT START (260, 1580) ]
+ * Optional mid-route cross-street connects Commercial Street East -> Main Road.
+ * All routes converge at Upper Crossing / East Boulevard -> Final Apartment Gate.
  */
 
-export const SPAWN_POINT = { x: 260, y: 1560 };
-export const GOAL_ZONE = { x: 2110, y: 230, w: 220, h: 170 };
+export const SPAWN_POINT = { x: 260, y: 1840 };
+export const GOAL_ZONE = { x: 3120, y: 230, w: 220, h: 160 };
 
 export const ROADS = [
     // Metro Exit Plaza (bottom-left)
-    { x: 80, y: 1380, w: 460, h: 360, kind: 'footpath' },
-    // South road leading up to Chai Tapri junction
-    { x: 140, y: 1120, w: 280, h: 300, kind: 'asphalt' },
-    // Junction plaza (Route Choice 1)
-    { x: 140, y: 1000, w: 520, h: 200, kind: 'asphalt' },
+    { x: 80, y: 1660, w: 460, h: 360, kind: 'footpath' },
+    // South approach leading north to 3-Way Junction
+    { x: 140, y: 1320, w: 280, h: 340, kind: 'asphalt' },
+    // 3-Way Junction Plaza (Route Choice Hub)
+    { x: 140, y: 1180, w: 720, h: 220, kind: 'asphalt' },
 
-    // ---- MAIN ROAD (East → North → Final Block) ----
-    { x: 560, y: 1200, w: 1620, h: 220, kind: 'asphalt' },  // Lower East Avenue
-    { x: 1920, y: 360, w: 260, h: 1060, kind: 'asphalt' },  // East Main Road going North
-    // Connector from Junction to Lower East Avenue
-    { x: 460, y: 1120, w: 200, h: 300, kind: 'asphalt' },
+    // ---- ROUTE 1: MAIN ROAD (South → East → North → Gate) ----
+    { x: 620, y: 1400, w: 240, h: 160, kind: 'asphalt' },     // Connector down from junction
+    { x: 620, y: 1560, w: 2560, h: 220, kind: 'asphalt' },    // Lower East Avenue (wide, lit)
+    { x: 1780, y: 1780, w: 260, h: 80, kind: 'footpath' },    // 24x7 ATM alcove
+    { x: 2920, y: 380, w: 260, h: 1180, kind: 'asphalt' },    // East Boulevard North
 
-    // ---- SHORTCUT GALI (North → East → Upper Crossing) ----
-    { x: 220, y: 480, w: 120, h: 560, kind: 'gali' },       // Narrow West Gali North
-    { x: 220, y: 460, w: 720, h: 110, kind: 'gali' },       // Narrow North Gali East
-    // Dead-end alcove with spare powerbank
-    { x: 340, y: 720, w: 180, h: 100, kind: 'gali' },
+    // ---- ROUTE 2: COMMERCIAL STREET (Center Bazaar → Upper Crossing) ----
+    { x: 640, y: 840, w: 220, h: 340, kind: 'market' },       // West Bazaar approach
+    { x: 640, y: 800, w: 1000, h: 40, kind: 'footpath' },     // Bazaar North sidewalk
+    { x: 860, y: 840, w: 1020, h: 200, kind: 'market' },      // Market Bazaar Strip
+    { x: 860, y: 1040, w: 1020, h: 40, kind: 'footpath' },    // Bazaar South sidewalk
+    { x: 1640, y: 640, w: 240, h: 200, kind: 'market' },      // Commercial North Connector
+    // Optional cross-street linking Commercial Street East -> Main Road
+    { x: 1880, y: 880, w: 1040, h: 130, kind: 'asphalt' },
 
-    // ---- CENTRAL PARK & UPPER CROSSING (Route Choice 2) ----
-    { x: 880, y: 380, w: 280, h: 280, kind: 'asphalt' },    // Upper Crossing
-    { x: 1120, y: 200, w: 540, h: 340, kind: 'grass' },     // Neighborhood Park
-    // Park Edge path (north of park)
-    { x: 1040, y: 170, w: 940, h: 100, kind: 'footpath' },
-    // Service Lane (south of park, narrow & shadowed)
-    { x: 1120, y: 540, w: 840, h: 110, kind: 'gali' },
+    // ---- ROUTE 3: SHORTCUT GALI (North → East → Upper Crossing) ----
+    { x: 220, y: 460, w: 130, h: 720, kind: 'gali' },         // Narrow West Gali North
+    { x: 350, y: 740, w: 190, h: 110, kind: 'gali' },         // Dead-end powerbank alcove
+    { x: 220, y: 460, w: 1420, h: 120, kind: 'gali' },        // Narrow North Gali East
+    { x: 920, y: 380, w: 160, h: 80, kind: 'gali' },          // Breather pocket alcove
+
+    // ---- UPPER CROSSING & PARK / SERVICE LANE SPLIT ----
+    { x: 1640, y: 380, w: 320, h: 260, kind: 'asphalt' },     // Upper Crossing
+    { x: 1760, y: 120, w: 120, h: 260, kind: 'footpath' },    // Park Edge connector
+    { x: 1880, y: 120, w: 1040, h: 140, kind: 'footpath' },   // Park Edge Path (North)
+    { x: 1960, y: 260, w: 640, h: 260, kind: 'grass' },       // Park lawn (visual behind wall)
+    { x: 1960, y: 520, w: 960, h: 120, kind: 'gali' },        // Service Lane (South)
 
     // Final Apartment Gate Courtyard
-    { x: 1920, y: 130, w: 400, h: 260, kind: 'footpath' }
+    { x: 2920, y: 120, w: 400, h: 260, kind: 'footpath' }
 ];
 
-// Solid colliding walls & buildings
+// Solid colliding walls & buildings (exact complement of ROADS inside 3400x2100)
 export const BUILDINGS = [
-    // Perimeter boundary buildings / compound walls
-    { x: 0, y: 0, w: 2400, h: 130, label: '' },
-    { x: 0, y: 1740, w: 2400, h: 60, label: '' },
-    { x: 0, y: 130, w: 80, h: 1610, label: '' },
-    { x: 2320, y: 130, w: 80, h: 1610, label: '' },
+    // Perimeter compound walls
+    { x: 0, y: 0, w: 3400, h: 120, label: '' },
+    { x: 0, y: 2020, w: 3400, h: 80, label: '' },
+    { x: 0, y: 120, w: 80, h: 1900, label: '' },
+    { x: 3320, y: 120, w: 80, h: 1900, label: '' },
 
     // Left of Metro approach
-    { x: 80, y: 130, w: 140, h: 990, label: 'OLD TENEMENT' },
-    { x: 80, y: 1120, w: 60, h: 260, label: '' },
+    { x: 80, y: 120, w: 140, h: 1200, label: 'OLD TENEMENT' },
+    { x: 80, y: 1320, w: 60, h: 340, label: '' },
 
-    // Between Metro plaza and Main Road connector
-    { x: 540, y: 1420, w: 1780, h: 320, label: 'COMMERCIAL BLOCK' },
+    // Between Metro plaza and Main Road
+    { x: 420, y: 1400, w: 120, h: 260, label: 'SHUTTERED\nSTALLS' },
+    { x: 540, y: 1400, w: 80, h: 380, label: '' },
+    { x: 540, y: 1780, w: 1240, h: 240, label: 'METRO YARD' },
+    { x: 1780, y: 1860, w: 260, h: 160, label: 'ATM WALL' },
+    { x: 2040, y: 1780, w: 1280, h: 240, label: 'BUS TERMINAL\n(CLOSED)' },
 
-    // Block framing Shortcut Gali (West & South inside the loop)
-    { x: 340, y: 820, w: 520, h: 180, label: 'CHAI TAPRI /\nCLOSED SHOPS' },
-    { x: 660, y: 1000, w: 1260, h: 200, label: 'RESIDENTIAL COMPLEX' },
-    { x: 520, y: 570, w: 360, h: 250, label: 'SHREE APTS' },
-    { x: 340, y: 570, w: 180, h: 150, label: 'GODOWN' },
+    // Inner block between Shortcut Gali and West Bazaar
+    { x: 350, y: 850, w: 290, h: 330, label: 'CHAI TAPRI &\nCLOSED SHOPS' },
+    { x: 350, y: 580, w: 190, h: 160, label: 'OLD GODOWN' },
+    { x: 540, y: 580, w: 1100, h: 220, label: 'SHREE APTS &\nMEDICAL ROW' },
+    { x: 540, y: 800, w: 100, h: 50, label: '' },
 
-    // North-west block above Shortcut Gali
-    { x: 220, y: 130, w: 660, h: 330, label: 'METRO DEPOT' },
-    { x: 880, y: 130, w: 160, h: 250, label: 'TRANSFORMER' },
+    // Inner blocks between Commercial Street and Main Road
+    { x: 860, y: 1080, w: 1020, h: 480, label: 'GANDHI MARKET\nCOMPLEX' },
+    { x: 1880, y: 1010, w: 1040, h: 550, label: 'RESIDENTIAL\nCOLONY (LOCKED)' },
+    { x: 1880, y: 640, w: 1040, h: 240, label: 'GATED COLONY\n(LOCKED)' },
 
-    // Park center trees/kiosk obstacle (leaves Park Edge north & Service Lane south)
-    { x: 1160, y: 270, w: 460, h: 270, label: 'NEIGHBORHOOD\nPARK (CLOSED)' },
-    { x: 1660, y: 270, w: 260, h: 270, label: 'CLINIC /\nSHUTTERED' },
+    // North blocks above Shortcut Gali
+    { x: 220, y: 120, w: 700, h: 340, label: 'METRO DEPOT' },
+    { x: 920, y: 120, w: 160, h: 260, label: 'SUBSTATION' },
+    { x: 1080, y: 120, w: 560, h: 340, label: 'RAILWAY YARD' },
+    { x: 1640, y: 120, w: 120, h: 260, label: '' },
 
-    // South-east inner block between Service Lane and Lower East Avenue
-    { x: 880, y: 650, w: 1040, h: 350, label: 'GATED COLONY\n(LOCKED)' },
+    // Park & Clinic between Park Edge and Service Lane
+    { x: 1880, y: 260, w: 80, h: 120, label: '' },
+    { x: 1960, y: 260, w: 640, h: 260, label: 'NEIGHBORHOOD\nPARK (CLOSED)' },
+    { x: 2600, y: 260, w: 320, h: 260, label: 'CLINIC /\nSHUTTERED' },
 
-    // East wall beside Main Road north
-    { x: 2180, y: 390, w: 140, h: 1030, label: 'BUS DEPOT' },
+    // East wall beside East Boulevard North
+    { x: 3180, y: 380, w: 140, h: 1400, label: 'BUS DEPOT' },
 
-    // Tiny watchman booth beside apartment gate (visual + solid)
-    { x: 1940, y: 160, w: 72, h: 66, label: 'GUARD' }
+    // Watchman booth beside apartment gate
+    { x: 2945, y: 155, w: 72, h: 66, label: 'GUARD' }
 ];
 
-// Decorative non-colliding landmarks & world signage
+// Decorative shopfronts placed along Commercial Street & Main Road (visuals dynamically reflect open/closed)
+export const SHOPFRONTS = [
+    { id: 'shop_kirana', x: 1120, y: 800, w: 120, h: 22, label: 'GUPTA KIRANA' },
+    { id: 'shop_medical', x: 1420, y: 800, w: 130, h: 22, label: 'SHARMA MEDICAL' },
+    { id: 'shop_bakery', x: 1260, y: 1058, w: 125, h: 22, label: 'NIGHT BAKERY' },
+    { id: 'shop_tea', x: 1580, y: 1560, w: 120, h: 22, label: 'CHAI CORNER' }
+];
+
+// World signage (unlit emissive style so navigation always reads cleanly)
 export const SIGNS = [
-    { x: 260, y: 1660, text: 'METRO EXIT', color: '#a9d5ff' },
-    { x: 280, y: 1015, text: '↑ GALI (SHORTCUT)', color: '#c4b8ab' },
-    { x: 560, y: 1148, text: 'MAIN ROAD (LIT) →', color: '#ffd59a' },
-    { x: 430, y: 765, text: 'DEAD END', color: '#a9918b' },
-    { x: 1380, y: 1385, text: 'ATM 24×7', color: '#5be3f5' },
-    { x: 2050, y: 980, text: 'MAIN ROAD ↑', color: '#ffd59a' },
-    { x: 1095, y: 220, text: 'PARK EDGE →', color: '#9ed9b6' },
-    { x: 1095, y: 590, text: 'SERVICE LANE →', color: '#c4b8ab' },
-    { x: 2120, y: 155, text: 'APARTMENT GATE  [HOME]', color: '#7dffb8' }
+    { x: 260, y: 1950, text: 'METRO EXIT', color: '#a9d5ff' },
+    { x: 285, y: 1152, text: '↑ GALI (SHORTCUT)', color: '#c4b8ab' },
+    { x: 750, y: 1152, text: '↑ COMMERCIAL STREET', color: '#a8e6cf' },
+    { x: 740, y: 1428, text: 'MAIN ROAD (LIT) ↓→', color: '#ffd59a' },
+    { x: 445, y: 795, text: 'DEAD END', color: '#a9918b' },
+    { x: 1000, y: 412, text: 'SHELTER ALCOVE', color: '#b4bccf' },
+    { x: 1350, y: 940, text: 'MARKET BAZAAR →', color: '#d0f0c0' },
+    { x: 2400, y: 945, text: '← BAZAAR  |  MAIN ROAD →', color: '#ffd59a' },
+    { x: 1910, y: 1815, text: 'ATM 24×7', color: '#5be3f5' },
+    { x: 3050, y: 1220, text: 'EAST BLVD ↑', color: '#ffd59a' },
+    { x: 1825, y: 205, text: 'PARK EDGE →', color: '#9ed9b6' },
+    { x: 2130, y: 580, text: 'SERVICE LANE →', color: '#c4b8ab' },
+    { x: 3120, y: 155, text: 'APARTMENT GATE  [HOME]', color: '#7dffb8' }
 ];
 
-// Streetlamps & light sources
-// safe: reduces stress when standing nearby
+// Streetlamps & light sources (keep count under maxLights: 44 including torch, glow, headlights)
 export const STREETLAMPS = [
-    // Metro Exit (tube light)
-    { id: 'metro_1', x: 260, y: 1520, radius: 220, color: COLORS.lampTube, intensity: 1.9, safe: true, state: 'on' },
-    { id: 'metro_2', x: 280, y: 1300, radius: 185, color: COLORS.lampWarm, intensity: 1.6, safe: true, state: 'on' },
+    // Metro Exit
+    { id: 'metro_1', x: 260, y: 1810, radius: 225, color: COLORS.lampTube, intensity: 1.9, safe: true, state: 'on' },
+    { id: 'metro_2', x: 280, y: 1500, radius: 185, color: COLORS.lampWarm, intensity: 1.55, safe: true, state: 'on' },
 
-    // Chai Tapri corner (Encounter 1 kills this lamp!)
-    { id: 'chai_lamp', x: 380, y: 1080, radius: 210, color: COLORS.lampWarm, intensity: 1.8, safe: true, state: 'on', encounterTarget: 'chai' },
+    // 3-Way Junction (encounter target: chai malfunction)
+    { id: 'chai_lamp', x: 450, y: 1290, radius: 220, color: COLORS.lampWarm, intensity: 1.8, safe: true, state: 'on', encounterTarget: 'chai' },
 
-    // Main Road — longer, better lit avenue
-    { id: 'main_1', x: 740, y: 1290, radius: 205, color: COLORS.lampWarm, intensity: 1.65, safe: true, state: 'on' },
-    { id: 'main_2', x: 1080, y: 1310, radius: 170, color: COLORS.lampDim, intensity: 1.25, safe: true, state: 'flicker' },
-    { id: 'atm_light', x: 1380, y: 1390, radius: 220, color: COLORS.atmCyan, intensity: 2.0, safe: true, state: 'on' },
-    { id: 'main_3', x: 1720, y: 1310, radius: 200, color: COLORS.lampWarm, intensity: 1.6, safe: true, state: 'on' },
-    { id: 'main_4', x: 2050, y: 1260, radius: 205, color: COLORS.lampWarm, intensity: 1.6, safe: true, state: 'on' },
-    { id: 'main_5', x: 2040, y: 920, radius: 180, color: COLORS.lampDim, intensity: 1.35, safe: true, state: 'flicker' },
+    // Route 1: Main Road (longer, widest, well lit)
+    { id: 'main_1', x: 740, y: 1670, radius: 215, color: COLORS.lampWarm, intensity: 1.7, safe: true, state: 'on' },
+    { id: 'main_2', x: 1180, y: 1660, radius: 205, color: COLORS.lampWarm, intensity: 1.6, safe: true, state: 'on' },
+    { id: 'main_3', x: 1560, y: 1665, radius: 180, color: COLORS.lampDim, intensity: 1.35, safe: true, state: 'flicker', encounterTarget: 'alt_flicker' },
+    { id: 'atm_light', x: 1910, y: 1805, radius: 230, color: COLORS.atmCyan, intensity: 2.0, safe: true, state: 'on' },
+    { id: 'main_4', x: 2340, y: 1665, radius: 210, color: COLORS.lampWarm, intensity: 1.65, safe: true, state: 'on' },
+    { id: 'main_5', x: 2760, y: 1670, radius: 215, color: COLORS.lampWarm, intensity: 1.65, safe: true, state: 'on' },
+    { id: 'east_1', x: 3050, y: 1320, radius: 210, color: COLORS.lampWarm, intensity: 1.6, safe: true, state: 'on' },
+    { id: 'east_2', x: 3050, y: 950, radius: 200, color: COLORS.lampWarm, intensity: 1.55, safe: true, state: 'on' },
 
-    // Shortcut Gali — mostly dead, eerie flickering single bulb
-    { id: 'gali_dead', x: 280, y: 690, radius: 120, color: COLORS.lampDim, intensity: 0.75, safe: false, state: 'flicker' },
-    { id: 'gali_turn', x: 640, y: 515, radius: 125, color: COLORS.lampDim, intensity: 0.65, safe: false, state: 'flicker' },
+    // Route 2: Commercial Street (brighter shop tubes mixed with flickering bulbs)
+    { id: 'comm_1', x: 750, y: 1020, radius: 200, color: COLORS.lampTube, intensity: 1.6, safe: true, state: 'on' },
+    { id: 'comm_2', x: 1160, y: 930, radius: 200, color: COLORS.shopWarm, intensity: 1.55, safe: true, state: 'on' },
+    { id: 'comm_3', x: 1490, y: 930, radius: 185, color: COLORS.lampTube, intensity: 1.4, safe: true, state: 'flicker', encounterTarget: 'alt_flicker' },
+    { id: 'comm_4', x: 1760, y: 740, radius: 180, color: COLORS.lampWarm, intensity: 1.45, safe: true, state: 'on' },
+    { id: 'cross_mid', x: 2400, y: 945, radius: 160, color: COLORS.lampDim, intensity: 1.2, safe: true, state: 'flicker' },
+
+    // Route 3: Shortcut Gali (mostly dark, sparse eerie bulbs)
+    { id: 'gali_dead', x: 285, y: 800, radius: 120, color: COLORS.lampDim, intensity: 0.75, safe: false, state: 'flicker' },
+    { id: 'gali_mid', x: 640, y: 520, radius: 120, color: COLORS.lampDim, intensity: 0.65, safe: false, state: 'flicker' },
+    { id: 'gali_alcove', x: 1000, y: 425, radius: 135, color: COLORS.lampWarm, intensity: 0.95, safe: true, state: 'flicker' },
+    { id: 'gali_end', x: 1390, y: 520, radius: 120, color: COLORS.lampDim, intensity: 0.7, safe: false, state: 'flicker' },
 
     // Upper Crossing
-    { id: 'cross_1', x: 960, y: 460, radius: 175, color: COLORS.lampWarm, intensity: 1.4, safe: true, state: 'on' },
+    { id: 'cross_1', x: 1790, y: 510, radius: 185, color: COLORS.lampWarm, intensity: 1.45, safe: true, state: 'on' },
 
     // Park Edge & Service Lane
-    { id: 'park_1', x: 1390, y: 215, radius: 165, color: COLORS.lampTube, intensity: 1.2, safe: true, state: 'flicker' },
-    { id: 'service_1', x: 1500, y: 595, radius: 120, color: COLORS.lampDim, intensity: 0.7, safe: false, state: 'flicker' },
+    { id: 'park_1', x: 2240, y: 190, radius: 170, color: COLORS.lampTube, intensity: 1.25, safe: true, state: 'flicker' },
+    { id: 'park_2', x: 2660, y: 190, radius: 165, color: COLORS.lampTube, intensity: 1.2, safe: true, state: 'on' },
+    { id: 'service_1', x: 2420, y: 580, radius: 125, color: COLORS.lampDim, intensity: 0.75, safe: false, state: 'flicker' },
 
-    // Final stretch (Encounter 3 causes blackout here!)
-    { id: 'final_1', x: 2050, y: 620, radius: 190, color: COLORS.lampWarm, intensity: 1.5, safe: true, state: 'on', encounterTarget: 'blackout' },
-    { id: 'final_2', x: 2050, y: 400, radius: 175, color: COLORS.lampWarm, intensity: 1.45, safe: true, state: 'on', encounterTarget: 'blackout' },
+    // Final stretch (Encounter: blackout/brownout target)
+    { id: 'final_1', x: 3050, y: 620, radius: 195, color: COLORS.lampWarm, intensity: 1.5, safe: true, state: 'on', encounterTarget: 'blackout' },
+    { id: 'final_2', x: 3050, y: 410, radius: 180, color: COLORS.lampWarm, intensity: 1.45, safe: true, state: 'on', encounterTarget: 'blackout' },
 
     // Home Apartment Gate (always bright green/warm safe beacon!)
-    { id: 'gate_beacon', x: 2120, y: 225, radius: 265, color: COLORS.gateGreen, intensity: 2.2, safe: true, state: 'on' }
+    { id: 'gate_beacon', x: 3120, y: 230, radius: 270, color: COLORS.gateGreen, intensity: 2.2, safe: true, state: 'on' }
 ];
 
-// Spare battery / powerbank pickups
+// Core powerbank pickups (plus 1 extra randomized bonus pickup placed by RunDirector)
 export const PICKUPS = [
-    { id: 'pb_gali', x: 455, y: 765, label: 'Powerbank (Gali Alcove)' },
-    { id: 'pb_atm', x: 1470, y: 1390, label: 'Powerbank (ATM Ledge)' },
-    { id: 'pb_park', x: 1650, y: 215, label: 'Powerbank (Park Bench)' }
+    { id: 'pb_gali', x: 470, y: 795, label: 'Powerbank (Gali Alcove)' },
+    { id: 'pb_atm', x: 1965, y: 1825, label: 'Powerbank (ATM Ledge)' },
+    { id: 'pb_park', x: 2480, y: 190, label: 'Powerbank (Park Bench)' }
+];
+
+// Candidate safe spots for randomized extra powerbank per run
+export const BONUS_PICKUP_SPOTS = [
+    { x: 1000, y: 415, label: 'Powerbank (Substation Alcove)' },
+    { x: 1460, y: 1055, label: 'Powerbank (Bakery Ledge)' },
+    { x: 2380, y: 945, label: 'Powerbank (Cross-Street Step)' },
+    { x: 2740, y: 1620, label: 'Powerbank (Bus Stop Bench)' }
+];
+
+// Candidate safe spots for the friendly assistance NPC (chosen per run)
+export const ASSIST_SPOTS = [
+    { x: 750, y: 1090, role: 'Chai Vendor', greeting: 'Still packing the stall, beta. Want me to walk you to the corner?' },
+    { x: 1900, y: 1740, role: 'ATM Security Guard', greeting: 'Late night. You can stand under the light here or I’ll alert Sharma ji ahead.' },
+    { x: 1790, y: 465, role: 'Night Watchman', greeting: 'Power’s been dipping near the park. Need a quick torch check or company?' },
+    { x: 2990, y: 1010, role: 'Auto Stand Driver', greeting: 'Waiting on a fare. Everything quiet ahead—want me to shine my headlight down the block?' }
 ];
 
 // Parked vehicles for environmental realism (small solid props)
 export const PROPS = [
-    { x: 440, y: 1460, key: 'auto_rickshaw', angle: -18, w: 68, h: 42 },
-    { x: 242, y: 890, key: 'scooter', angle: 88, w: 20, h: 40 },
-    { x: 860, y: 535, key: 'scooter', angle: 12, w: 42, h: 22 },
-    { x: 1860, y: 1245, key: 'scooter', angle: -8, w: 42, h: 22 }
+    { x: 440, y: 1740, key: 'auto_rickshaw', angle: -18, w: 68, h: 42 },
+    { x: 245, y: 970, key: 'scooter', angle: 88, w: 20, h: 40 },
+    { x: 1690, y: 575, key: 'scooter', angle: 12, w: 42, h: 22 },
+    { x: 2850, y: 1605, key: 'scooter', angle: -8, w: 42, h: 22 },
+    { x: 1010, y: 820, key: 'scooter', angle: 4, w: 42, h: 22 }
 ];
 
-// Trigger zones for the 3 environmental encounters & route tracking
+// Trigger zones for routes, choices, and encounters
 export const TRIGGER_ZONES = {
-    encounterChai: { x: 220, y: 1020, w: 290, h: 110 },
-    encounterAuto: { x: 1020, y: 1210, w: 260, h: 200 },
-    encounterGali: { x: 220, y: 580, w: 120, h: 190 },
-    encounterBlackout: { x: 1830, y: 420, w: 350, h: 260 },
-    routeMain: { x: 640, y: 1200, w: 340, h: 220 },
-    routeGali: { x: 220, y: 840, w: 120, h: 170 },
-    routePark: { x: 1160, y: 170, w: 260, h: 100 },
-    routeService: { x: 1180, y: 540, w: 260, h: 110 },
-    atmNote: { x: 1280, y: 1240, w: 220, h: 175 },
-    forkNote: { x: 180, y: 1140, w: 240, h: 120 }
+    forkNote: { x: 140, y: 1310, w: 300, h: 110 },
+    encounterChai: { x: 220, y: 1185, w: 500, h: 115 },
+
+    // Route detection
+    routeMain: { x: 620, y: 1480, w: 300, h: 300 },
+    routeCommercial: { x: 640, y: 920, w: 220, h: 240 },
+    routeGali: { x: 220, y: 920, w: 130, h: 240 },
+    routeCross: { x: 2080, y: 880, w: 260, h: 130 },
+    routePark: { x: 1920, y: 120, w: 260, h: 140 },
+    routeService: { x: 1980, y: 520, w: 260, h: 120 },
+
+    // Encounter zones
+    encounterAutoMain: { x: 1180, y: 1560, w: 260, h: 220 },
+    encounterTrafficCross: { x: 2220, y: 880, w: 240, h: 130 },
+    encounterCrowd: { x: 960, y: 840, w: 240, h: 200 },
+    encounterShopComm: { x: 1340, y: 800, w: 220, h: 240 },
+    encounterShopMain: { x: 1520, y: 1560, w: 220, h: 220 },
+    encounterGali: { x: 220, y: 610, w: 130, h: 190 },
+    encounterUpper: { x: 1640, y: 380, w: 320, h: 260 },
+    encounterBlackout: { x: 2820, y: 420, w: 360, h: 250 },
+
+    atmNote: { x: 1780, y: 1640, w: 260, h: 190 }
 };
 
 export const WORLD_BOUNDS = { width: WORLD_WIDTH, height: WORLD_HEIGHT };
