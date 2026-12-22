@@ -292,4 +292,58 @@ export function buildProceduralTextures (scene)
         ctx.fill();
         canvas.refresh();
     }
+
+    // Market / commercial street paving tile
+    if (!scene.textures.exists('tile_market'))
+    {
+        const g = scene.make.graphics({ add: false });
+        g.fillStyle(COLORS.marketTile, 1);
+        g.fillRect(0, 0, 96, 96);
+        g.lineStyle(1, 0x52576b, 0.45);
+        g.strokeRect(0, 0, 48, 48);
+        g.strokeRect(48, 0, 48, 48);
+        g.strokeRect(0, 48, 48, 48);
+        g.strokeRect(48, 48, 48, 48);
+        for (let i = 0; i < 64; i++)
+        {
+            g.fillStyle(i % 2 === 0 ? 0x2f3240 : 0x4b4f61, 0.42);
+            g.fillRect((i * 31) % 96, (i * 59) % 96, 2, 2);
+        }
+        g.generateTexture('tile_market', 96, 96);
+        g.destroy();
+    }
+
+    // Neutral pedestrian silhouette (Commercial Street crowd)
+    if (!scene.textures.exists('npc_pedestrian'))
+    {
+        const g = scene.make.graphics({ add: false });
+        g.fillStyle(0x000000, 0.42);
+        g.fillEllipse(20, 23, 24, 18);
+        g.fillStyle(0x637085, 1);
+        g.fillRoundedRect(10, 8, 18, 24, 8);
+        g.fillStyle(0x9a6d54, 1);
+        g.fillCircle(21, 20, 6.5);
+        g.fillStyle(0x1a1c22, 1);
+        g.fillCircle(18, 20, 6.5);
+        g.generateTexture('npc_pedestrian', 40, 40);
+        g.destroy();
+    }
+
+    // Helpful NPC silhouette (Guard / Shopkeeper / Vendor)
+    if (!scene.textures.exists('npc_helper'))
+    {
+        const g = scene.make.graphics({ add: false });
+        g.fillStyle(0x000000, 0.45);
+        g.fillEllipse(22, 25, 28, 20);
+        g.fillStyle(0x3f8f7f, 1);
+        g.fillRoundedRect(11, 8, 20, 28, 9);
+        g.fillStyle(0xb07c5a, 1);
+        g.fillCircle(23, 22, 7.2);
+        g.fillStyle(0x1f262d, 1);
+        g.fillCircle(20, 22, 7);
+        g.lineStyle(2, COLORS.npcFriendly, 0.9);
+        g.strokeCircle(22, 22, 16);
+        g.generateTexture('npc_helper', 44, 44);
+        g.destroy();
+    }
 }
