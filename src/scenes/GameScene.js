@@ -12,12 +12,14 @@ import {
     GOAL_ZONE,
     ROADS,
     BUILDINGS,
+    SHOPFRONTS,
     SIGNS,
     STREETLAMPS,
     PICKUPS,
     PROPS,
     TRIGGER_ZONES
 } from '../systems/MapData.js';
+import { generateRunPlan, formatRunSummaryTag } from '../systems/RunDirector.js';
 import { AudioSystem } from '../systems/AudioSystem.js';
 import { loadSettings, loadCheckpoint, saveCheckpoint } from '../ui/SaveStore.js';
 
@@ -36,15 +38,21 @@ export class GameScene extends Phaser.Scene
         this.uiPaused = false;
         this.uiBlocked = false;
 
-        // Reset per-run state in init() so restarts are always clean
+        // Fresh randomized run plan on every new start / Play Again
+        this.runPlan = resume?.runPlan ?? generateRunPlan();
+
+        // Reset all per-run gameplay state cleanly in init()
         this.battery = resume?.battery ?? 100;
-        this.stress = resume?.stress ?? 12;
+        this.stress = resume?.stress ?? 10;
         this.peakStress = resume?.peakStress ?? this.stress;
         this.flashlightOn = true;
         this.lowBatteryWarned = false;
         this.deadBatteryWarned = false;
         this.highStressWarned = false;
+        this.timeWarned60 = false;
+        this.timeWarned20 = false;
         this.elapsedSec = resume?.elapsedSec ?? 0;
+        this.timePenaltySec = resume?.timePenaltySec ?? 0;
         this.gameEnded = false;
 
         this.aimAngle = -Math.PI / 2;
@@ -55,22 +63,36 @@ export class GameScene extends Phaser.Scene
 
         this.primaryRoute = resume?.primaryRoute ?? 'Uncommitted';
         this.secondaryRoute = resume?.secondaryRoute ?? 'Standard';
+        this.routesExplored = Array.isArray(resume?.routesExplored) ? [ ...resume.routesExplored ] : [];
+        this.decisionsMade = Array.isArray(resume?.decisionsMade) ? [ ...resume.decisionsMade ] : [];
+        this.encountersLog = Array.isArray(resume?.encountersLog) ? [ ...resume.encountersLog ] : [];
+
+        // Cross-encounter choice flags
+        this.assisted = Boolean(resume?.assisted);
+        this.conservedTorch = Boolean(resume?.conservedTorch);
+        this.shopVisited = Boolean(resume?.shopVisited);
+        this.crowdSteadied = false;
+
         this.encountersTriggered = new Set();
         this.notesShown = new Set();
 
         this.isWebGL = false;
         this.lamps = [];
         this.shadows = [];
+        this.crowdActors = [];
+        this.helperActor = null;
+        this.helperLight = null;
+        this.shopLights = [];
         this.vignette = null;
         this.colorMatrix = null;
         this.ambientColorHex = COLORS.ambientDark;
         this.blackoutActive = false;
 
-        this.autoState = { active: false, phase: 'idle', sprite: null, light: null, halo: null, timer: 0 };
+        this.autoState = { active: false, phase: 'idle', sprite: null, light: null, timer: 0 };
+        this.crossVehicle = { active: false, sprite: null, light: null, dir: -1, speed: 120 };
         this.galiBarrier = null;
         this.hudEmitTimer = 0;
         this.flickerTimer = 0;
-        this.walkBobPhase = 0;
     }
 
     create ()
@@ -83,7 +105,6 @@ export class GameScene extends Phaser.Scene
         this.audio.setVolume(this.settings.volume ?? 0.75);
         this.audio.setMuted(Boolean(this.settings.muted));
 
-        // Physics & Camera bounds
         this.physics.world.setBounds(0, 0, WORLD_WIDTH, WORLD_HEIGHT);
 
         if (this.isWebGL)
@@ -93,8 +114,11 @@ export class GameScene extends Phaser.Scene
 
         // Build layers
         this.buildMap();
+        this.buildShopfronts();
         this.buildLamps();
         this.buildPickups();
+        this.buildCrowd();
+        this.buildAssistNpc();
         this.buildGoal();
         this.buildPlayer();
         this.buildEncountersActors();
@@ -137,16 +161,11 @@ export class GameScene extends Phaser.Scene
         this.events.on('settings-changed', onSettingsChanged);
         this.events.on('emergency-ping', onEmergencyPing);
 
-        // Save initial checkpoint so Continue is available
         this.saveCurrentCheckpoint();
 
-        // Launch parallel HUD Scene cleanly
-        if (!this.scene.isActive('HUDScene'))
-        {
-            this.scene.launch('HUDScene');
-        }
+        this.scene.launch('HUDScene');
+        this.scene.bringToTop('HUDScene');
 
-        // Opening thought
         this.time.delayedCall(250, () =>
         {
             if (!this.gameEnded)
@@ -155,7 +174,6 @@ export class GameScene extends Phaser.Scene
             }
         });
 
-        // Clean up external resources & parallel HUD on SHUTDOWN
         this.events.once(Phaser.Scenes.Events.SHUTDOWN, () =>
         {
             this.events.off('ui-modal-state', onModalState);
@@ -187,20 +205,19 @@ export class GameScene extends Phaser.Scene
                 this.audio.destroy();
                 this.audio = null;
             }
-            if (this.scene.isActive('HUDScene'))
+            if (!this.suppressHudStop && this.scene.isActive('HUDScene'))
             {
                 this.scene.stop('HUDScene');
             }
+            this.suppressHudStop = false;
         });
     }
 
     buildMap ()
     {
-        // Dark base ground
         const base = this.add.rectangle(0, 0, WORLD_WIDTH, WORLD_HEIGHT, 0x1a1f2c).setOrigin(0);
         if (this.isWebGL) base.setLighting(true);
 
-        // Roads, footpaths, gali concrete, park grass
         for (const r of ROADS)
         {
             let obj;
@@ -211,6 +228,10 @@ export class GameScene extends Phaser.Scene
             else if (r.kind === 'gali')
             {
                 obj = this.add.tileSprite(r.x, r.y, r.w, r.h, 'tile_gali').setOrigin(0);
+            }
+            else if (r.kind === 'market')
+            {
+                obj = this.add.tileSprite(r.x, r.y, r.w, r.h, 'tile_market').setOrigin(0);
             }
             else if (r.kind === 'grass')
             {
@@ -225,31 +246,45 @@ export class GameScene extends Phaser.Scene
             if (this.isWebGL) obj.setLighting(true);
         }
 
-        // Subtle dashed road lane markings for Indian avenue feel
+        // Road lane markings & crosswalks
         const markings = this.add.graphics().setDepth(2);
-        markings.lineStyle(3, COLORS.asphaltLine, 0.45);
-        for (let x = 600; x < 2100; x += 68)
+        markings.lineStyle(3, COLORS.asphaltLine, 0.44);
+        // Main Road Lower East Avenue
+        for (let x = 660; x < 3120; x += 68)
         {
-            markings.lineBetween(x, 1310, x + 32, 1310);
+            markings.lineBetween(x, 1670, x + 32, 1670);
         }
-        for (let y = 410; y < 1310; y += 68)
+        // East Boulevard North
+        for (let y = 410; y < 1560; y += 68)
         {
-            markings.lineBetween(2050, y, 2050, y + 32);
+            markings.lineBetween(3050, y, 3050, y + 32);
         }
-        // Zebra crossing at main fork
+        // Cross-street center dashes
+        for (let x = 1920; x < 2880; x += 64)
+        {
+            markings.lineBetween(x, 945, x + 28, 945);
+        }
+        // Market Bazaar subtle centerline
+        markings.lineStyle(2, 0xd9c7a3, 0.3);
+        for (let x = 900; x < 1840; x += 56)
+        {
+            markings.lineBetween(x, 940, x + 24, 940);
+        }
+
+        // Zebra crossings at 3-Way Junction & East Cross-Street
         markings.fillStyle(0xd9d6ce, 0.3);
         for (let i = 0; i < 6; i++)
         {
-            markings.fillRect(500 + i * 22, 1140, 12, 46);
+            markings.fillRect(670 + i * 24, 1410, 12, 42);
+            markings.fillRect(670 + i * 24, 1140, 12, 36);
         }
-        // Subtle chalk-like route arrows at fork (below MAIN ROAD sign to avoid crowding)
-        markings.lineStyle(2, 0xe8c48e, 0.34);
-        markings.lineBetween(560, 1228, 625, 1228);
-        markings.lineBetween(615, 1220, 625, 1228);
-        markings.lineBetween(615, 1236, 625, 1228);
+        for (let i = 0; i < 5; i++)
+        {
+            markings.fillRect(2880, 895 + i * 22, 36, 12);
+        }
         if (this.isWebGL) markings.setLighting(true);
 
-        // Static walls & buildings group
+        // Static walls & buildings
         this.walls = this.physics.add.staticGroup();
 
         for (const b of BUILDINGS)
@@ -260,7 +295,6 @@ export class GameScene extends Phaser.Scene
             if (this.isWebGL) wall.setLighting(true);
             this.walls.add(wall);
 
-            // Inner roof texture for visual depth
             if (b.w >= 70 && b.h >= 70)
             {
                 const roof = this.add.tileSprite(b.x + 8, b.y + 8, b.w - 16, b.h - 16, 'tile_roof')
@@ -283,7 +317,7 @@ export class GameScene extends Phaser.Scene
             }
         }
 
-        // Environmental props (parked auto & scooters)
+        // Parked vehicles
         for (const p of PROPS)
         {
             const img = this.add.image(p.x, p.y, p.key).setAngle(p.angle).setDepth(5);
@@ -293,7 +327,7 @@ export class GameScene extends Phaser.Scene
             this.walls.add(bodyRect);
         }
 
-        // World signage (subtle unlit emissive glow so navigation stays readable)
+        // World signage
         for (const s of SIGNS)
         {
             this.add.text(s.x, s.y, s.text, {
@@ -305,6 +339,55 @@ export class GameScene extends Phaser.Scene
                 padding: { x: 7, y: 4 }
             }).setOrigin(0.5).setDepth(16).setAlpha(0.96);
         }
+    }
+
+    buildShopfronts ()
+    {
+        const isOpen = this.runPlan.shopOpen;
+        SHOPFRONTS.forEach((shop, idx) =>
+        {
+            // Keep maxLights budget low: light up the two focal encounter shops when open
+            const awningColor = isOpen ? 0xd99b43 : COLORS.shutterMetal;
+            const awning = this.add.rectangle(
+                shop.x + shop.w / 2,
+                shop.y + shop.h / 2,
+                shop.w,
+                shop.h,
+                awningColor,
+                isOpen ? 0.92 : 0.85
+            ).setStrokeStyle(2, isOpen ? 0xffe4ad : 0x262b38, 0.9).setDepth(8);
+            if (this.isWebGL) awning.setLighting(true);
+
+            const statusTag = isOpen ? 'OPEN' : 'CLOSED';
+            this.add.text(
+                shop.x + shop.w / 2,
+                shop.y + shop.h / 2,
+                `${shop.label} · ${statusTag}`,
+                {
+                    fontFamily: 'system-ui, sans-serif',
+                    fontSize: '9px',
+                    fontStyle: 'bold',
+                    color: isOpen ? '#1d1408' : '#b2b8c8'
+                }
+            ).setOrigin(0.5).setDepth(9);
+
+            if (isOpen && this.isWebGL && (idx === 1 || idx === 3))
+            {
+                const sl = this.lights.addLight(
+                    shop.x + shop.w / 2,
+                    shop.y + shop.h / 2 + 28,
+                    195,
+                    COLORS.shopWarm,
+                    1.35,
+                    105
+                );
+                this.shopLights.push(sl);
+            }
+            else if (isOpen && !this.isWebGL)
+            {
+                this.add.circle(shop.x + shop.w / 2, shop.y + shop.h / 2 + 22, 65, COLORS.shopWarm, 0.14).setDepth(8);
+            }
+        });
     }
 
     buildLamps ()
@@ -319,8 +402,8 @@ export class GameScene extends Phaser.Scene
 
             if (this.isWebGL)
             {
-                light = this.lights.addLight(cfg.x, cfg.y, cfg.radius * 1.15, cfg.color, cfg.intensity * 1.15, 110);
-                halo = this.add.pointlight(cfg.x, cfg.y, cfg.color, cfg.radius * 0.32, 0.09, 0.14).setDepth(12);
+                light = this.lights.addLight(cfg.x, cfg.y, cfg.radius * 1.15, cfg.color, cfg.intensity * 1.12, 110);
+                halo = this.add.pointlight(cfg.x, cfg.y, cfg.color, cfg.radius * 0.30, 0.085, 0.14).setDepth(12);
             }
             else
             {
@@ -344,12 +427,22 @@ export class GameScene extends Phaser.Scene
     {
         this.pickups = this.physics.add.staticGroup();
 
-        for (const p of PICKUPS)
+        const allPickups = [ ...PICKUPS ];
+        if (this.runPlan.bonusSpot)
         {
-            const sprite = this.add.sprite(p.x, p.y, 'powerbank').setDepth(9);
+            allPickups.push({
+                id: 'pb_bonus',
+                x: this.runPlan.bonusSpot.x,
+                y: this.runPlan.bonusSpot.y,
+                label: this.runPlan.bonusSpot.label
+            });
+        }
+
+        for (const p of allPickups)
+        {
+            const sprite = this.pickups.create(p.x, p.y, 'powerbank').setDepth(9);
             if (this.isWebGL) sprite.setLighting(true);
 
-            // Subtle pulsing aura so players notice spare battery pickups
             const aura = this.isWebGL
                 ? this.add.pointlight(p.x, p.y, COLORS.batteryTeal, 46, 0.36, 0.12).setDepth(8)
                 : this.add.circle(p.x, p.y, 20, COLORS.batteryTeal, 0.22).setDepth(8);
@@ -365,14 +458,58 @@ export class GameScene extends Phaser.Scene
                 repeat: -1,
                 ease: 'Sine.easeInOut'
             });
-
-            this.pickups.add(sprite);
         }
+    }
+
+    buildCrowd ()
+    {
+        // Commercial Street gentle non-blocking pedestrians
+        const count = this.runPlan.crowdLevel === 'bustling' ? 7 : 4;
+        for (let i = 0; i < count; i++)
+        {
+            const startX = 930 + i * 125;
+            const laneY = i % 2 === 0 ? 824 : 1054;
+            const sprite = this.add.sprite(startX, laneY, 'npc_pedestrian').setDepth(12).setAlpha(0.9);
+            if (this.isWebGL) sprite.setLighting(true);
+            const dir = i % 2 === 0 ? 1 : -1;
+            const speed = 38 + (i % 3) * 14;
+            sprite.setRotation(dir > 0 ? 0 : Math.PI);
+            this.crowdActors.push({
+                sprite,
+                minX: 885,
+                maxX: 1840,
+                dir,
+                speed
+            });
+        }
+    }
+
+    buildAssistNpc ()
+    {
+        const spot = this.runPlan.assistSpot;
+        if (!spot) return;
+
+        const npc = this.add.sprite(spot.x, spot.y, 'npc_helper').setDepth(12);
+        if (this.isWebGL) npc.setLighting(true);
+        const tag = this.add.text(spot.x, spot.y - 28, spot.role.toUpperCase(), {
+            fontFamily: 'system-ui, sans-serif',
+            fontSize: '9px',
+            fontStyle: 'bold',
+            color: '#76d7c4',
+            backgroundColor: 'rgba(8,10,18,0.8)',
+            padding: { x: 5, y: 2 }
+        }).setOrigin(0.5).setDepth(16);
+
+        const halo = this.isWebGL
+            ? this.lights.addLight(spot.x, spot.y, 125, COLORS.npcFriendly, 0.9, 95)
+            : this.add.circle(spot.x, spot.y, 34, COLORS.npcFriendly, 0.16).setDepth(8);
+
+        this.helperActor = { sprite: npc, tag, halo, spot };
+        this.helperLight = this.isWebGL ? halo : null;
     }
 
     buildGoal ()
     {
-        // Glowing safe apartment entrance mat
         const mat = this.add.rectangle(GOAL_ZONE.x, GOAL_ZONE.y, GOAL_ZONE.w, GOAL_ZONE.h, 0x1e4d3b, 0.32)
             .setStrokeStyle(3, COLORS.gateGreen, 0.85)
             .setDepth(3);
@@ -395,7 +532,6 @@ export class GameScene extends Phaser.Scene
         const startX = this.checkpoint?.x ?? SPAWN_POINT.x;
         const startY = this.checkpoint?.y ?? SPAWN_POINT.y;
 
-        // Register walking animations once from procedural 4-frame spritesheet
         if (!this.anims.exists('player_idle'))
         {
             this.anims.create({
@@ -449,22 +585,39 @@ export class GameScene extends Phaser.Scene
 
     buildEncountersActors ()
     {
-        // Auto-rickshaw for Main Road Encounter 2 (starts parked out of sight south-east)
-        const auto = this.add.sprite(1980, 1320, 'auto_rickshaw').setDepth(13).setAngle(180).setVisible(false);
+        const vKey = this.runPlan.vehicleType === 'scooter' ? 'scooter' : 'auto_rickshaw';
+
+        // Main Road approaching vehicle
+        const auto = this.add.sprite(2400, 1650, vKey).setDepth(13).setAngle(180).setVisible(false);
         if (this.isWebGL) auto.setLighting(true);
         this.autoState.sprite = auto;
 
         if (this.isWebGL)
         {
             this.autoState.light = this.lights.addConeLight(
-                auto.x, auto.y, 260, COLORS.autoHeadlight, 2.2,
-                Math.PI, Phaser.Math.DegToRad(26), Phaser.Math.DegToRad(58)
+                auto.x, auto.y, 260, COLORS.autoHeadlight, 2.1,
+                Math.PI, Phaser.Math.DegToRad(24), Phaser.Math.DegToRad(56)
             );
             this.autoState.light.setVisible(false);
         }
 
-        // Temporary iron shutter/gate prop for Shortcut Gali Encounter 2
-        this.galiBarrier = this.add.rectangle(280, 815, 114, 14, 0x484e5e, 1)
+        // Cross-Street passing vehicle
+        const crossSpr = this.add.sprite(2850, 945, vKey === 'scooter' ? 'auto_rickshaw' : 'scooter')
+            .setDepth(13).setAngle(180).setVisible(false);
+        if (this.isWebGL) crossSpr.setLighting(true);
+        this.crossVehicle.sprite = crossSpr;
+
+        if (this.isWebGL)
+        {
+            this.crossVehicle.light = this.lights.addConeLight(
+                crossSpr.x, crossSpr.y, 220, COLORS.autoHeadlight, 1.85,
+                Math.PI, Phaser.Math.DegToRad(22), Phaser.Math.DegToRad(50)
+            );
+            this.crossVehicle.light.setVisible(false);
+        }
+
+        // Temporary iron shutter prop for Shortcut Gali encounter
+        this.galiBarrier = this.add.rectangle(285, 860, 124, 14, 0x484e5e, 1)
             .setStrokeStyle(2, 0x20232b)
             .setDepth(12)
             .setVisible(false);
@@ -478,7 +631,6 @@ export class GameScene extends Phaser.Scene
     {
         if (this.isWebGL)
         {
-            // Very soft close phone-screen rim glow around player (no harsh white hotspot)
             this.playerGlow = this.lights.addLight(
                 this.player.x,
                 this.player.y,
@@ -488,7 +640,6 @@ export class GameScene extends Phaser.Scene
                 95
             );
 
-            // Phaser 4 ConeLight flashlight (elevated z for smooth, non-clipped beam falloff)
             this.flashlight = this.lights.addConeLight(
                 this.player.x,
                 this.player.y,
@@ -501,13 +652,11 @@ export class GameScene extends Phaser.Scene
                 125
             );
 
-            // Subtle vignette & stress color-grading filters on main camera
             this.vignette = this.cameras.main.filters.external.addVignette(0.5, 0.5, 0.78, 0.26, 0x05070e);
             this.colorMatrix = this.cameras.main.filters.external.addColorMatrix();
         }
         else
         {
-            // Graceful Canvas fallback: translucent dark overlay + soft cone sprite
             this.canvasDarkness = this.add.rectangle(0, 0, WORLD_WIDTH, WORLD_HEIGHT, 0x04060d, 0.62)
                 .setOrigin(0)
                 .setDepth(18);
@@ -548,7 +697,6 @@ export class GameScene extends Phaser.Scene
             SHIFT: KeyCodes.SHIFT
         });
 
-        // Direct keydown handlers so instant taps (F / M) never get missed between frames
         this.onTorchKeyDown = (event) =>
         {
             if (event?.repeat || this.gameEnded || this.uiBlocked || this.uiPaused) return;
@@ -565,7 +713,6 @@ export class GameScene extends Phaser.Scene
         this.input.keyboard.on('keydown-F', this.onTorchKeyDown);
         this.input.keyboard.on('keydown-M', this.onMuteKeyDown);
 
-        // Ensure canvas can hold keyboard focus right away when entering gameplay
         const canvas = this.game?.canvas;
         if (canvas)
         {
@@ -576,7 +723,6 @@ export class GameScene extends Phaser.Scene
             canvas.focus({ preventScroll: true });
         }
 
-        // Prevent stuck keys if tab loses focus or switches modals
         this.onWindowBlur = () => this.resetInputKeys();
         this.onVisibilityChange = () =>
         {
@@ -628,6 +774,33 @@ export class GameScene extends Phaser.Scene
         this.audio?.playClick();
     }
 
+    recordRoute (label)
+    {
+        if (!this.routesExplored.includes(label))
+        {
+            this.routesExplored.push(label);
+        }
+    }
+
+    recordDecision (title, choice, effect)
+    {
+        this.decisionsMade.push({ title, choice, effect });
+    }
+
+    recordEncounter (label)
+    {
+        if (!this.encountersLog.includes(label))
+        {
+            this.encountersLog.push(label);
+        }
+    }
+
+    applyTimeCost (seconds)
+    {
+        this.timePenaltySec += seconds;
+        this.saveCurrentCheckpoint();
+    }
+
     spawnShadow (x, y, speed = TUNING.shadowBaseSpeed, lingerSec = 18)
     {
         const sprite = this.add.sprite(x, y, 'shadow_figure').setDepth(13).setAlpha(0);
@@ -668,23 +841,53 @@ export class GameScene extends Phaser.Scene
         this.player.setVelocity(0, 0);
         this.audio?.playSafeChime();
 
-        this.finishRun('safe');
+        let outcome = 'safe_steady';
+        if (this.assisted)
+        {
+            outcome = 'escorted';
+        }
+        else if (this.stress >= 60 || this.peakStress >= 80 || this.battery <= 10)
+        {
+            outcome = 'safe_shaken';
+        }
+        this.finishRun(outcome);
     }
 
     finishRun (outcome)
     {
         this.gameEnded = true;
-        this.cameras.main.fadeOut(650, outcome === 'safe' ? 12 : 30, outcome === 'safe' ? 20 : 6, outcome === 'safe' ? 16 : 8);
+        const isSafe = outcome === 'escorted' || outcome === 'safe_steady' || outcome === 'safe_shaken';
+        this.cameras.main.fadeOut(
+            650,
+            isSafe ? 12 : outcome === 'late_arrival' ? 20 : 30,
+            isSafe ? 20 : outcome === 'late_arrival' ? 16 : 6,
+            isSafe ? 16 : outcome === 'late_arrival' ? 12 : 8
+        );
         this.cameras.main.once(Phaser.Cameras.Scene2D.Events.FADE_OUT_COMPLETE, () =>
         {
+            const totalTimeSec = Math.round(this.elapsedSec + this.timePenaltySec);
+            const timeRemaining = Math.max(0, Math.round(TUNING.chapterTimeLimitSec - totalTimeSec));
+            const routes = this.routesExplored.length > 0
+                ? this.routesExplored
+                : [ this.primaryRoute !== 'Uncommitted' ? this.primaryRoute : 'Metro Exit Approach' ];
+
             const summary = {
                 outcome,
                 primaryRoute: this.primaryRoute,
                 secondaryRoute: this.secondaryRoute,
-                encounters: this.encountersTriggered.size,
+                routesExplored: routes,
+                decisionsMade: this.decisionsMade,
+                encountersLog: this.encountersLog,
+                encounters: this.encountersLog.length,
                 peakStress: Math.round(this.peakStress),
+                finalStress: Math.round(this.stress),
                 batteryLeft: Math.round(this.battery),
-                elapsedSec: Math.round(this.elapsedSec)
+                elapsedSec: totalTimeSec,
+                timeRemaining,
+                assisted: this.assisted,
+                runTag: formatRunSummaryTag(this.runPlan),
+                shopOpen: this.runPlan.shopOpen,
+                blackoutVariant: this.runPlan.blackoutVariant
             };
             this.scene.start('EndingScene', summary);
         });
@@ -714,6 +917,23 @@ export class GameScene extends Phaser.Scene
         return false;
     }
 
+    isPlayerNearCrowd ()
+    {
+        for (const c of this.crowdActors)
+        {
+            if (Phaser.Math.Distance.Between(this.player.x, this.player.y, c.sprite.x, c.sprite.y) < 120)
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    getTimeRemaining ()
+    {
+        return Math.max(0, TUNING.chapterTimeLimitSec - this.elapsedSec - this.timePenaltySec);
+    }
+
     saveCurrentCheckpoint ()
     {
         if (this.gameEnded || !this.player) return;
@@ -724,8 +944,16 @@ export class GameScene extends Phaser.Scene
             stress: Math.round(this.stress),
             peakStress: Math.round(this.peakStress),
             elapsedSec: Math.round(this.elapsedSec),
+            timePenaltySec: Math.round(this.timePenaltySec),
             primaryRoute: this.primaryRoute,
-            secondaryRoute: this.secondaryRoute
+            secondaryRoute: this.secondaryRoute,
+            routesExplored: this.routesExplored,
+            decisionsMade: this.decisionsMade,
+            encountersLog: this.encountersLog,
+            assisted: this.assisted,
+            conservedTorch: this.conservedTorch,
+            shopVisited: this.shopVisited,
+            runPlan: this.runPlan
         });
     }
 
@@ -747,15 +975,34 @@ export class GameScene extends Phaser.Scene
         const dt = Math.min(delta / 1000, 0.05);
         this.elapsedSec += dt;
 
-        // 1. Movement (continuous WASD + Arrow keys, normalized diagonals, smooth accel/decel)
+        // Check curfew countdown
+        const timeRemaining = this.getTimeRemaining();
+        if (timeRemaining <= 60 && !this.timeWarned60)
+        {
+            this.timeWarned60 = true;
+            this.showThought(THOUGHTS.timeWarning, 3400);
+        }
+        if (timeRemaining <= 20 && !this.timeWarned20)
+        {
+            this.timeWarned20 = true;
+            this.showThought(THOUGHTS.timeCritical, 3400);
+        }
+        if (timeRemaining <= 0)
+        {
+            this.audio?.playSting(0.8);
+            this.finishRun('late_arrival');
+            return;
+        }
+
+        // 1. Movement
         const left = Boolean(this.cursors.left?.isDown || this.keys.A?.isDown);
         const right = Boolean(this.cursors.right?.isDown || this.keys.D?.isDown);
         const up = Boolean(this.cursors.up?.isDown || this.keys.W?.isDown);
         const down = Boolean(this.cursors.down?.isDown || this.keys.S?.isDown);
         const hurrying = Boolean(this.keys.SHIFT?.isDown || this.cursors.shift?.isDown);
 
-        let dirX = (right ? 1 : 0) - (left ? 1 : 0);
-        let dirY = (down ? 1 : 0) - (up ? 1 : 0);
+        const dirX = (right ? 1 : 0) - (left ? 1 : 0);
+        const dirY = (down ? 1 : 0) - (up ? 1 : 0);
         const isMoving = dirX !== 0 || dirY !== 0;
 
         let targetVx = 0;
@@ -775,7 +1022,6 @@ export class GameScene extends Phaser.Scene
             }
         }
 
-        // Smooth frame-rate-independent velocity blend (responsive, never floaty)
         const blend = 1 - Math.exp(-22 * dt);
         this.moveVelX += (targetVx - this.moveVelX) * blend;
         this.moveVelY += (targetVy - this.moveVelY) * blend;
@@ -787,7 +1033,6 @@ export class GameScene extends Phaser.Scene
 
         this.player.setVelocity(this.moveVelX, this.moveVelY);
 
-        // Aim toward mouse cursor when pointer has actively moved
         if (this.pointerMoved)
         {
             const wp = this.cameras.main.getWorldPoint(
@@ -800,7 +1045,6 @@ export class GameScene extends Phaser.Scene
 
         this.player.setRotation(this.aimAngle);
 
-        // Play directional walking animation (fixed scale keeps Arcade circle collider rock-solid)
         const targetAnim = isMoving ? (hurrying ? 'player_hurry' : 'player_walk') : 'player_idle';
         if (this.player.anims.currentAnim?.key !== targetAnim)
         {
@@ -840,7 +1084,7 @@ export class GameScene extends Phaser.Scene
             }
         }
 
-        // 4. Flashlight & phone glow update
+        // 4. Flashlight & phone glow
         const lowBatFlicker = this.battery < TUNING.batteryLowThreshold
             ? (Math.sin(this.flickerTimer * 32) > -0.45 ? 0.72 : 0.18)
             : 1;
@@ -871,18 +1115,25 @@ export class GameScene extends Phaser.Scene
             this.canvasCone.setAlpha(0.32 * lowBatFlicker);
         }
 
-        // 5. Encounters & route choices
-        this.checkZonesAndEncounters(dt);
+        // 5. Dynamic actors & encounters
+        this.updateCrowd(dt);
+        this.checkZonesAndEncounters();
         this.updateAutoEncounter(dt);
+        this.updateCrossVehicle(dt);
         const nearestShadowDist = this.updateShadows(dt);
 
         // 6. Stress system
         const inSafeLight = this.isPlayerInSafeLight();
+        const nearCrowd = this.isPlayerNearCrowd();
         let stressDelta = 0;
 
         if (inSafeLight)
         {
             stressDelta -= TUNING.stressRecoverLamp;
+        }
+        else if (nearCrowd)
+        {
+            stressDelta -= TUNING.stressRecoverCrowd;
         }
         else
         {
@@ -919,7 +1170,7 @@ export class GameScene extends Phaser.Scene
             return;
         }
 
-        // 7. Camera stress feedback (vignette + subtle color desaturation + micro shake)
+        // 7. Camera stress feedback
         const sNorm = this.stress / 100;
         if (this.vignette)
         {
@@ -953,27 +1204,50 @@ export class GameScene extends Phaser.Scene
                 battery: this.battery,
                 flashlightOn: this.flashlightOn,
                 inSafeLight,
-                elapsedSec: this.elapsedSec,
+                elapsedSec: this.elapsedSec + this.timePenaltySec,
+                timeRemaining,
                 distanceMeters: Math.max(0, Math.round(distPx / 18)),
                 gateAngle,
-                zoneLabel: this.getZoneLabel(inSafeLight),
+                zoneLabel: this.getZoneLabel(inSafeLight, nearCrowd),
                 route: this.primaryRoute,
-                encountersCount: this.encountersTriggered.size,
+                encountersCount: this.encountersLog.length,
                 muted: this.audio?.muted ?? false,
                 playerX: this.player.x,
                 playerY: this.player.y,
                 aimAngle: this.aimAngle,
-                blackout: this.blackoutActive
+                blackout: this.blackoutActive,
+                assisted: this.assisted
             });
         }
     }
 
-    getZoneLabel (inSafeLight)
+    updateCrowd (dt)
+    {
+        for (const c of this.crowdActors)
+        {
+            c.sprite.x += c.dir * c.speed * dt;
+            if (c.sprite.x >= c.maxX)
+            {
+                c.dir = -1;
+                c.sprite.setRotation(Math.PI);
+            }
+            else if (c.sprite.x <= c.minX)
+            {
+                c.dir = 1;
+                c.sprite.setRotation(0);
+            }
+        }
+    }
+
+    getZoneLabel (inSafeLight, nearCrowd)
     {
         if (inSafeLight) return 'LIT SAFE ZONE';
+        if (nearCrowd) return 'POPULATED BAZAAR';
         if (this.blackoutActive) return 'POWER CUT';
-        if (this.player.x < 900 && this.player.y < 1000) return 'SHORTCUT GALI';
-        if (this.player.y < 640 && this.player.x > 1100 && this.player.x < 1900) return 'PARK / SERVICE LANE';
+        if (this.player.x < 1640 && this.player.y < 1180 && this.player.x < 560) return 'SHORTCUT GALI';
+        if (this.player.x >= 640 && this.player.x <= 1900 && this.player.y >= 800 && this.player.y <= 1100) return 'COMMERCIAL STREET';
+        if (this.player.y < 640 && this.player.x > 1920 && this.player.x < 2920) return 'PARK / SERVICE LANE';
+        if (this.player.x > 1880 && this.player.x < 2920 && this.player.y > 880 && this.player.y < 1020) return 'CROSS-STREET';
         return 'DIM STREET';
     }
 
@@ -981,7 +1255,7 @@ export class GameScene extends Phaser.Scene
     {
         const { x, y } = this.player;
 
-        // Route choice interactive dialogue
+        // 1. Three-Way Route Choice Dialogue
         if (!this.notesShown.has('fork') && this.inZone(x, y, TRIGGER_ZONES.forkNote))
         {
             this.notesShown.add('fork');
@@ -990,92 +1264,179 @@ export class GameScene extends Phaser.Scene
                 text: THOUGHTS.fork,
                 choices: [
                     {
-                        label: 'Take Main Road (East — Lit, longer)',
-                        onSelect: () => this.showThought('Stay under the avenue lights. Watch the ATM corner.', 3200)
+                        label: 'Take Main Road (South-East)',
+                        hint: 'LIT · LONGEST',
+                        onSelect: () =>
+                        {
+                            this.recordDecision('Junction Choice', 'Planned Main Road', 'Steady & well lit');
+                            this.stress = Math.max(0, this.stress - 4);
+                            this.showThought('Head right and south toward the lit avenue lights.', 3400);
+                        }
                     },
                     {
-                        label: 'Cut through Shortcut Gali (North — Dark, faster)',
-                        onSelect: () => this.showThought('Keep the torch steady. Listen closely in the lane.', 3200)
+                        label: 'Walk Commercial Street (Center)',
+                        hint: 'PEOPLE · TRAFFIC',
+                        onSelect: () =>
+                        {
+                            this.recordDecision('Junction Choice', 'Planned Commercial Street', 'Crowd & shops');
+                            this.showThought('Cut up right past the chai stall into Market Bazaar.', 3400);
+                        }
+                    },
+                    {
+                        label: 'Risk Shortcut Gali (North)',
+                        hint: 'DARK · SHORTEST',
+                        onSelect: () =>
+                        {
+                            this.recordDecision('Junction Choice', 'Planned Shortcut Gali', 'Saves time · high tension');
+                            this.stress = Math.min(100, this.stress + 5);
+                            this.showThought('Straight north into the narrow lane. Keep your torch steady.', 3400);
+                        }
                     }
                 ]
             });
             this.saveCurrentCheckpoint();
         }
 
+        // ATM Safe Zone Note
         if (!this.notesShown.has('atm') && this.inZone(x, y, TRIGGER_ZONES.atmNote))
         {
             this.notesShown.add('atm');
             this.showThought(THOUGHTS.atmSafe, 3600);
         }
 
-        // Track route commitment
-        if (this.primaryRoute === 'Uncommitted')
+        // Track actual routes explored
+        if (this.inZone(x, y, TRIGGER_ZONES.routeMain))
         {
-            if (this.inZone(x, y, TRIGGER_ZONES.routeMain))
+            if (this.primaryRoute === 'Uncommitted') this.primaryRoute = 'Main Road (Lit Avenue)';
+            this.recordRoute('Main Road');
+        }
+        if (this.inZone(x, y, TRIGGER_ZONES.routeCommercial))
+        {
+            if (this.primaryRoute === 'Uncommitted') this.primaryRoute = 'Commercial Street';
+            this.recordRoute('Commercial Street');
+        }
+        if (this.inZone(x, y, TRIGGER_ZONES.routeGali))
+        {
+            if (this.primaryRoute === 'Uncommitted') this.primaryRoute = 'Shortcut Gali';
+            this.recordRoute('Shortcut Gali');
+        }
+        if (this.inZone(x, y, TRIGGER_ZONES.routeCross))
+        {
+            this.recordRoute('Cross-Street');
+        }
+        if (this.inZone(x, y, TRIGGER_ZONES.routePark))
+        {
+            if (this.secondaryRoute === 'Standard') this.secondaryRoute = 'Park Edge';
+            this.recordRoute('Park Edge');
+            if (!this.notesShown.has('park'))
             {
-                this.primaryRoute = 'Main Road (Lit Avenue)';
+                this.notesShown.add('park');
+                this.showThought(THOUGHTS.parkChoice, 3400);
             }
-            else if (this.inZone(x, y, TRIGGER_ZONES.routeGali))
+        }
+        if (this.inZone(x, y, TRIGGER_ZONES.routeService))
+        {
+            if (this.secondaryRoute === 'Standard') this.secondaryRoute = 'Service Lane';
+            this.recordRoute('Service Lane');
+            if (!this.notesShown.has('service'))
             {
-                this.primaryRoute = 'Shortcut Gali (Dark Alley)';
+                this.notesShown.add('service');
+                this.showThought(THOUGHTS.parkChoice, 3400);
             }
         }
 
-        if (this.secondaryRoute === 'Standard')
-        {
-            if (this.inZone(x, y, TRIGGER_ZONES.routePark))
-            {
-                this.secondaryRoute = 'Park Edge';
-                this.showThought(THOUGHTS.parkChoice, 3400);
-            }
-            else if (this.inZone(x, y, TRIGGER_ZONES.routeService))
-            {
-                this.secondaryRoute = 'Service Lane';
-                this.showThought(THOUGHTS.parkChoice, 3400);
-            }
-        }
-
-        // ---- ENCOUNTER 1: Chai Tapri Flickering Lamp + Footsteps ----
+        // ---- ENCOUNTER: Chai Tapri / Streetlight Malfunction ----
         if (!this.encountersTriggered.has('chai') && this.inZone(x, y, TRIGGER_ZONES.encounterChai))
         {
             this.encountersTriggered.add('chai');
-            this.triggerChaiEncounter();
+            this.recordEncounter('Streetlight Malfunction');
+            this.triggerLampMalfunctionEncounter();
         }
 
-        // ---- ENCOUNTER 2A: Main Road Auto-Rickshaw Slowing Down ----
-        if (!this.encountersTriggered.has('branch') && this.inZone(x, y, TRIGGER_ZONES.encounterAuto))
+        // ---- ENCOUNTER: Approaching Vehicle (Main Road) ----
+        if (
+            this.runPlan.mainHasVehicle &&
+            !this.encountersTriggered.has('auto_main') &&
+            this.inZone(x, y, TRIGGER_ZONES.encounterAutoMain)
+        )
         {
-            this.encountersTriggered.add('branch');
-            this.triggerAutoEncounter();
+            this.encountersTriggered.add('auto_main');
+            this.recordEncounter(this.runPlan.vehicleType === 'scooter' ? 'Delivery Scooter' : 'Approaching Auto');
+            this.triggerMainVehicleEncounter();
         }
 
-        // ---- ENCOUNTER 2B: Shortcut Gali Closing Shutter + Shadow Stalker ----
-        if (!this.encountersTriggered.has('branch') && this.inZone(x, y, TRIGGER_ZONES.encounterGali))
+        // ---- ENCOUNTER: Cross-Street Traffic ----
+        if (
+            this.runPlan.crossHasVehicle &&
+            !this.encountersTriggered.has('traffic_cross') &&
+            this.inZone(x, y, TRIGGER_ZONES.encounterTrafficCross)
+        )
         {
-            this.encountersTriggered.add('branch');
+            this.encountersTriggered.add('traffic_cross');
+            this.recordEncounter('Intersection Traffic');
+            this.triggerCrossTrafficEncounter();
+        }
+
+        // ---- ENCOUNTER: Crowded Bazaar Street ----
+        if (!this.encountersTriggered.has('crowd') && this.inZone(x, y, TRIGGER_ZONES.encounterCrowd))
+        {
+            this.encountersTriggered.add('crowd');
+            this.recordEncounter('Crowded Bazaar');
+            this.triggerCrowdEncounter();
+        }
+
+        // ---- ENCOUNTER: Open or Closed Shop (Commercial or Main) ----
+        if (
+            !this.encountersTriggered.has('shop') &&
+            (this.inZone(x, y, TRIGGER_ZONES.encounterShopComm) || this.inZone(x, y, TRIGGER_ZONES.encounterShopMain))
+        )
+        {
+            this.encountersTriggered.add('shop');
+            this.recordEncounter(this.runPlan.shopOpen ? 'Open Shop' : 'Closed Shop');
+            this.triggerShopEncounter();
+        }
+
+        // ---- ENCOUNTER: Seek Assistance NPC (randomized safe spot) ----
+        if (
+            this.helperActor &&
+            !this.encountersTriggered.has('assist') &&
+            Phaser.Math.Distance.Between(x, y, this.helperActor.spot.x, this.helperActor.spot.y) < 115
+        )
+        {
+            this.encountersTriggered.add('assist');
+            this.recordEncounter(`Assistance (${this.helperActor.spot.role})`);
+            this.triggerAssistEncounter();
+        }
+
+        // ---- ENCOUNTER: Shortcut Gali Shutter & Shadow ----
+        if (!this.encountersTriggered.has('gali') && this.inZone(x, y, TRIGGER_ZONES.encounterGali))
+        {
+            this.encountersTriggered.add('gali');
+            this.recordEncounter('Gali Shutter & Shadow');
             this.triggerGaliEncounter();
         }
 
-        // ---- ENCOUNTER 3: Final Block Blackout & Shadow Pursuit ----
+        // ---- ENCOUNTER: Final Block Blackout / Brownout ----
         if (!this.encountersTriggered.has('blackout') && this.inZone(x, y, TRIGGER_ZONES.encounterBlackout))
         {
             this.encountersTriggered.add('blackout');
+            this.recordEncounter(this.runPlan.blackoutVariant === 'brownout' ? 'Voltage Brownout' : 'Final Block Blackout');
             this.triggerBlackoutEncounter();
         }
     }
 
-    triggerChaiEncounter ()
+    triggerLampMalfunctionEncounter ()
     {
-        this.showThought(THOUGHTS.chaiEncounter, 3800);
-        this.audio?.playSting(0.85);
-        this.safeShake(320, 0.008);
-        this.stress = Math.min(100, this.stress + 16);
+        this.showThought(THOUGHTS.chaiEncounter, 3200);
+        this.audio?.playSting(0.8);
+        this.safeShake(260, 0.007);
+        this.stress = Math.min(100, this.stress + 12);
 
         const targetLamp = this.lamps.find((l) => l.encounterTarget === 'chai');
         if (targetLamp)
         {
             targetLamp.state = 'flicker';
-            this.time.delayedCall(900, () =>
+            this.time.delayedCall(750, () =>
             {
                 if (this.gameEnded) return;
                 targetLamp.active = false;
@@ -1083,24 +1444,91 @@ export class GameScene extends Phaser.Scene
                 if (targetLamp.halo) targetLamp.halo.setVisible(false);
                 targetLamp.bulb.setFillStyle(0x23252d, 1);
                 this.audio?.playLampPop();
-                this.spawnShadow(280, 1285, 76, 11);
-                this.showThought(THOUGHTS.footsteps, 3500);
             });
         }
+
+        this.time.delayedCall(900, () =>
+        {
+            if (this.gameEnded) return;
+            this.events.emit('dialogue', {
+                speaker: 'STREETLIGHT OUT',
+                text: 'The corner lamp just snapped dark. Footsteps echo behind you near the metro road.',
+                choices: [
+                    {
+                        label: 'Switch torch off & pause in shadow',
+                        hint: '-10s LOCK · +BATTERY · -STRESS',
+                        onSelect: () =>
+                        {
+                            this.flashlightOn = false;
+                            this.conservedTorch = true;
+                            this.applyTimeCost(10);
+                            this.battery = Math.min(100, this.battery + 8);
+                            this.stress = Math.max(0, this.stress - 8);
+                            this.recordDecision('Lamp Failure', 'Paused & saved battery', '+10s, +8% bat, -8% stress');
+                            this.showThought('You wait until the echo fades. Phone battery spared.', 3000);
+                        }
+                    },
+                    {
+                        label: 'Keep torch bright & move ahead',
+                        hint: '-8% BATTERY · FASTER',
+                        onSelect: () =>
+                        {
+                            this.flashlightOn = true;
+                            this.battery = Math.max(0, this.battery - 8);
+                            this.stress = Math.min(100, this.stress + 6);
+                            this.recordDecision('Lamp Failure', 'Pushed ahead with torch', '-8% bat, +6% stress');
+                            this.spawnShadow(280, 1520, 72, 9);
+                            this.showThought(THOUGHTS.footsteps, 3200);
+                        }
+                    }
+                ]
+            });
+        });
     }
 
-    triggerAutoEncounter ()
+    triggerMainVehicleEncounter ()
     {
-        this.showThought(THOUGHTS.autoEncounter, 4000);
-        this.audio?.playSting(0.75);
-        this.stress = Math.min(100, this.stress + 14);
+        const isScooter = this.runPlan.vehicleType === 'scooter';
+        this.showThought(isScooter ? THOUGHTS.scooterEncounter : THOUGHTS.autoEncounter, 3200);
+        this.audio?.playSting(0.65);
 
         this.autoState.active = true;
         this.autoState.phase = 'approach';
         this.autoState.timer = 0;
         const auto = this.autoState.sprite;
-        auto.setPosition(1680, 1285).setAngle(180).setVisible(true);
+        auto.setPosition(2240, 1650).setAngle(180).setVisible(true);
         if (this.autoState.light) this.autoState.light.setVisible(true);
+
+        this.events.emit('dialogue', {
+            speaker: isScooter ? 'DELIVERY SCOOTER' : 'INTERSECTION AUTO',
+            text: isScooter
+                ? 'A bright headlamp sweeps toward the crossing from the east lane.'
+                : 'An auto-rickshaw slows along the kerb, headlights cutting across the road.',
+            choices: [
+                {
+                    label: 'Step onto footpath & let it pass',
+                    hint: '-12s LOCK · -STRESS',
+                    onSelect: () =>
+                    {
+                        this.applyTimeCost(12);
+                        this.stress = Math.max(0, this.stress - 10);
+                        this.recordDecision('Approaching Vehicle', 'Waited on footpath', '+12s, -10% stress');
+                        this.showThought('It rolls right past without stopping. Smart to wait.', 3000);
+                    }
+                },
+                {
+                    label: 'Cross briskly ahead of the beam',
+                    hint: 'FAST · +12% STRESS',
+                    onSelect: () =>
+                    {
+                        this.stress = Math.min(100, this.stress + 12);
+                        this.recordDecision('Approaching Vehicle', 'Crossed briskly', '+12% stress');
+                        this.safeShake(160, 0.004);
+                        this.showThought('Heart leaps as the horn blares—but you’re clear.', 3000);
+                    }
+                }
+            ]
+        });
     }
 
     updateAutoEncounter (dt)
@@ -1111,31 +1539,29 @@ export class GameScene extends Phaser.Scene
 
         if (this.autoState.phase === 'approach')
         {
-            auto.x -= 130 * dt;
-            if (auto.x <= this.player.x + 160 || auto.x <= 1120)
+            auto.x -= 145 * dt;
+            if (auto.x <= this.player.x + 170 || auto.x <= 1220)
             {
                 this.autoState.phase = 'stall';
                 this.autoState.timer = 0;
-                this.cameras.main.shake(180, 0.004);
             }
         }
         else if (this.autoState.phase === 'stall')
         {
-            // Slightly creeps forward while idling next to player
-            auto.x -= 14 * dt;
+            auto.x -= 18 * dt;
             const d = Phaser.Math.Distance.Between(this.player.x, this.player.y, auto.x, auto.y);
-            if (d < 240)
+            if (d < 200)
             {
-                this.stress = Math.min(100, this.stress + 7 * dt);
+                this.stress = Math.min(100, this.stress + 5 * dt);
             }
-            if (this.autoState.timer >= 3.2)
+            if (this.autoState.timer >= 2.8)
             {
                 this.autoState.phase = 'leave';
             }
         }
         else if (this.autoState.phase === 'leave')
         {
-            auto.x -= 210 * dt;
+            auto.x -= 225 * dt;
             if (auto.x < 680)
             {
                 this.autoState.active = false;
@@ -1146,25 +1572,189 @@ export class GameScene extends Phaser.Scene
 
         if (this.autoState.light)
         {
-            this.autoState.light.setPosition(auto.x - 42, auto.y);
+            this.autoState.light.setPosition(auto.x - 40, auto.y);
             this.autoState.light.setConeRotation(Math.PI);
         }
     }
 
+    triggerCrossTrafficEncounter ()
+    {
+        this.showThought('Headlights cutting through the cross-street lane. Keep to the edge.', 3400);
+        this.crossVehicle.active = true;
+        this.crossVehicle.sprite.setPosition(2860, 945).setAngle(180).setVisible(true);
+        if (this.crossVehicle.light) this.crossVehicle.light.setVisible(true);
+    }
+
+    updateCrossVehicle (dt)
+    {
+        if (!this.crossVehicle.active) return;
+        const spr = this.crossVehicle.sprite;
+        spr.x -= 165 * dt;
+        if (this.crossVehicle.light)
+        {
+            this.crossVehicle.light.setPosition(spr.x - 32, spr.y);
+            this.crossVehicle.light.setConeRotation(Math.PI);
+        }
+        if (spr.x < 1920)
+        {
+            this.crossVehicle.active = false;
+            spr.setVisible(false);
+            if (this.crossVehicle.light) this.crossVehicle.light.setVisible(false);
+        }
+    }
+
+    triggerCrowdEncounter ()
+    {
+        this.showThought(THOUGHTS.crowdSafe, 3200);
+        this.events.emit('dialogue', {
+            speaker: 'CROWDED BAZAAR',
+            text: 'Shoppers and late office-goers are still walking this stretch of Market Bazaar.',
+            choices: [
+                {
+                    label: 'Walk steadily with the crowd',
+                    hint: '-10s LOCK · -16% STRESS',
+                    onSelect: () =>
+                    {
+                        this.applyTimeCost(10);
+                        this.stress = Math.max(0, this.stress - 16);
+                        this.crowdSteadied = true;
+                        this.recordDecision('Crowded Bazaar', 'Walked with crowd', '+10s, -16% stress');
+                        this.showThought('Easy breathing. Familiar voices drown out the quiet.', 3000);
+                    }
+                },
+                {
+                    label: 'Weave fast along the kerb',
+                    hint: 'FAST · +7% STRESS',
+                    onSelect: () =>
+                    {
+                        this.stress = Math.min(100, this.stress + 7);
+                        this.recordDecision('Crowded Bazaar', 'Weaved fast along kerb', '+7% stress');
+                        this.showThought('You save precious seconds slipping past the stalls.', 2800);
+                    }
+                }
+            ]
+        });
+    }
+
+    triggerShopEncounter ()
+    {
+        this.shopVisited = true;
+        if (this.runPlan.shopOpen)
+        {
+            this.showThought(THOUGHTS.shopOpen, 3200);
+            this.events.emit('dialogue', {
+                speaker: 'OPEN SHOP',
+                text: 'A bright tube light glows behind a half-open shutter. The owner offers a socket near the counter.',
+                choices: [
+                    {
+                        label: 'Stop briefly to charge phone',
+                        hint: '-16s LOCK · +25% BAT · -14% STRESS',
+                        onSelect: () =>
+                        {
+                            this.applyTimeCost(16);
+                            this.battery = Math.min(100, this.battery + 25);
+                            this.stress = Math.max(0, this.stress - 14);
+                            this.audio?.playPickup();
+                            this.recordDecision('Open Shop', 'Charged phone briefly', '+16s, +25% bat, -14% stress');
+                            this.showThought('Charge jumped back up. Feeling much steadier.', 3000);
+                        }
+                    },
+                    {
+                        label: 'Wave thanks & keep moving',
+                        hint: '+6% BAT · -5% STRESS',
+                        onSelect: () =>
+                        {
+                            this.battery = Math.min(100, this.battery + 6);
+                            this.stress = Math.max(0, this.stress - 5);
+                            this.recordDecision('Open Shop', 'Kept walking', '+6% bat, -5% stress');
+                            this.showThought('The warm glow still gives a quiet burst of comfort.', 2800);
+                        }
+                    }
+                ]
+            });
+        }
+        else
+        {
+            this.showThought(THOUGHTS.shopClosed, 3200);
+            this.events.emit('dialogue', {
+                speaker: 'CLOSED SHOP',
+                text: 'Shutters are padlocked down for the night. A small ledge sits beside the dark doorway.',
+                choices: [
+                    {
+                        label: 'Check ledge under the awning',
+                        hint: '-8s LOCK · +14% BAT',
+                        onSelect: () =>
+                        {
+                            this.applyTimeCost(8);
+                            this.battery = Math.min(100, this.battery + 14);
+                            this.audio?.playPickup();
+                            this.recordDecision('Closed Shop', 'Found spare charge on ledge', '+8s, +14% bat');
+                            this.showThought('Someone left a working USB power pack tucked here.', 3000);
+                        }
+                    },
+                    {
+                        label: 'Stay under the road lights & go',
+                        hint: 'FAST · NO DELAY',
+                        onSelect: () =>
+                        {
+                            this.recordDecision('Closed Shop', 'Passed straight by', 'Saved time');
+                            this.showThought('No time to linger by locked doors.', 2600);
+                        }
+                    }
+                ]
+            });
+        }
+    }
+
+    triggerAssistEncounter ()
+    {
+        const role = this.helperActor.spot.role;
+        this.showThought(THOUGHTS.assistSafe, 3000);
+        this.events.emit('dialogue', {
+            speaker: role.toUpperCase(),
+            text: this.helperActor.spot.greeting,
+            choices: [
+                {
+                    label: 'Ask them to call ahead / watch the block',
+                    hint: '-14s LOCK · -20% STRESS · SAFER',
+                    onSelect: () =>
+                    {
+                        this.assisted = true;
+                        this.applyTimeCost(14);
+                        this.stress = Math.max(0, this.stress - 20);
+                        this.audio?.playSafeChime();
+                        this.recordDecision(`Met ${role}`, 'Accepted assistance', '+14s, -20% stress, softened blackout');
+                        this.showThought(`${role} radios ahead toward your apartment gate. Relief washes over you.`, 3600);
+                    }
+                },
+                {
+                    label: 'Politely check directions & hurry on',
+                    hint: '-4s LOCK · -6% STRESS',
+                    onSelect: () =>
+                    {
+                        this.applyTimeCost(4);
+                        this.stress = Math.max(0, this.stress - 6);
+                        this.recordDecision(`Met ${role}`, 'Quick check & hurried on', '+4s, -6% stress');
+                        this.showThought('Knowing someone is nearby takes the edge off.', 3000);
+                    }
+                }
+            ]
+        });
+    }
+
     triggerGaliEncounter ()
     {
-        this.showThought(THOUGHTS.galiEncounter, 4000);
+        this.showThought(THOUGHTS.galiEncounter, 3800);
         this.audio?.playLampPop();
         this.audio?.playSting(1.0);
-        this.safeShake(420, 0.011);
-        this.stress = Math.min(100, this.stress + 22);
+        this.safeShake(380, 0.01);
+        this.stress = Math.min(100, this.stress + 18);
 
-        // Briefly clang a rolling gate shut behind player in the narrow lane
-        if (this.galiBarrier)
+        if (this.runPlan.galiShutterActive && this.galiBarrier)
         {
             this.galiBarrier.setVisible(true);
             this.galiBarrier.body.enable = true;
-            this.time.delayedCall(2600, () =>
+            this.time.delayedCall(2200, () =>
             {
                 if (this.galiBarrier && !this.gameEnded)
                 {
@@ -1174,37 +1764,50 @@ export class GameScene extends Phaser.Scene
             });
         }
 
-        // Spawn a closer stalking shadow inside the dark gali
-        this.spawnShadow(280, 775, 98, 15);
+        const speed = this.assisted ? 74 : 92;
+        this.spawnShadow(285, 815, speed, 13);
     }
 
     triggerBlackoutEncounter ()
     {
-        this.blackoutActive = true;
-        this.showThought(THOUGHTS.finalBlackout, 4200);
+        const variant = this.assisted ? 'brownout' : this.runPlan.blackoutVariant;
+        this.blackoutActive = variant !== 'brownout';
+
+        this.showThought(variant === 'brownout' ? THOUGHTS.finalBrownout : THOUGHTS.finalBlackout, 4200);
         this.audio?.playLampPop();
-        this.audio?.playSting(1.1);
-        this.safeShake(480, 0.012);
-        this.stress = Math.min(100, this.stress + 20);
+        this.audio?.playSting(variant === 'brownout' ? 0.75 : 1.1);
+        this.safeShake(variant === 'brownout' ? 240 : 440, variant === 'brownout' ? 0.006 : 0.011);
+        this.stress = Math.min(100, this.stress + (variant === 'brownout' ? 10 : 18));
 
         if (this.isWebGL)
         {
-            this.lights.setAmbientColor(COLORS.ambientBlackout);
+            this.lights.setAmbientColor(variant === 'brownout' ? 0x3b4459 : COLORS.ambientBlackout);
         }
 
         for (const l of this.lamps)
         {
             if (l.encounterTarget === 'blackout')
             {
-                l.active = false;
-                if (l.light) l.light.setVisible(false);
-                if (l.halo) l.halo.setVisible(false);
-                l.bulb.setFillStyle(0x20222b, 1);
+                if (variant === 'brownout')
+                {
+                    l.state = 'flicker';
+                }
+                else
+                {
+                    l.active = false;
+                    if (l.light) l.light.setVisible(false);
+                    if (l.halo) l.halo.setVisible(false);
+                    l.bulb.setFillStyle(0x20222b, 1);
+                }
             }
         }
 
-        // Spawn final shadow emerging from the lane behind player
-        this.spawnShadow(1880, 560, 102, 24);
+        // Shadow spawns on full blackout / shadow pursuit (much gentler if assisted)
+        if (variant !== 'brownout')
+        {
+            const speed = variant === 'shadow_pursuit' ? 98 : 84;
+            this.spawnShadow(2980, 720, speed, 22);
+        }
     }
 
     updateShadows (dt)
@@ -1221,7 +1824,6 @@ export class GameScene extends Phaser.Scene
             const dist = Math.hypot(dx, dy);
             if (dist < nearest) nearest = dist;
 
-            // Check if player's flashlight cone is shining on the shadow
             let hitByTorch = false;
             if (this.flashlightOn && this.battery > 0 && dist < TUNING.shadowFlashlightRange)
             {
@@ -1242,8 +1844,8 @@ export class GameScene extends Phaser.Scene
             }
             else
             {
-                this.stress = Math.min(100, this.stress + 24 * dt);
-                this.cameras.main.shake(120, 0.008);
+                this.stress = Math.min(100, this.stress + 20 * dt);
+                this.cameras.main.shake(120, 0.007);
             }
 
             if (s.remaining <= 0)
