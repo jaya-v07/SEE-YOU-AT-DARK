@@ -394,35 +394,228 @@ export class GameScene extends Phaser.Scene
 
     buildLamps ()
     {
+        const fixtureKeys = {
+            sodium: 'lamp_fixture_sodium',
+            tube: 'lamp_fixture_tube',
+            gali: 'lamp_fixture_gali',
+            atm: 'lamp_fixture_atm',
+            gate: 'lamp_fixture_gate'
+        };
+
         for (const cfg of STREETLAMPS)
         {
-            const pole = this.add.circle(cfg.x, cfg.y, 6, 0x5c6270).setDepth(10);
-            const bulb = this.add.circle(cfg.x, cfg.y, 4, cfg.color, 1).setDepth(11);
+            const kind = cfg.kind ?? 'sodium';
+            const armAngle = cfg.armAngle ?? 0;
+            const fixtureKey = fixtureKeys[kind] ?? 'lamp_fixture_sodium';
+            const isRectPool = kind === 'tube' || kind === 'atm';
 
+            // 1. Soft feathered ground light pool (under player/props, over roads/markings)
+            const poolScale = isRectPool ? cfg.radius * 1.45 : cfg.radius * 1.55;
+            const basePoolAlpha = kind === 'gali' ? 0.24 : kind === 'gate' ? 0.42 : kind === 'atm' ? 0.38 : 0.32;
+            const groundPool = this.add.image(cfg.x, cfg.y, isRectPool ? 'lamp_pool_rect' : 'lamp_pool_soft')
+                .setDisplaySize(poolScale, isRectPool ? poolScale * 0.78 : poolScale)
+                .setRotation(isRectPool ? armAngle : 0)
+                .setTint(cfg.color)
+                .setAlpha(cfg.state === 'off' ? 0 : basePoolAlpha)
+                .setBlendMode(Phaser.BlendModes.ADD)
+                .setDepth(3.4);
+
+            // Subtle wider warm penumbra spill for atmospheric depth
+            const basePenumbraAlpha = kind === 'gali' ? 0.10 : kind === 'gate' ? 0.20 : 0.14;
+            const groundPenumbra = this.add.image(cfg.x, cfg.y, 'lamp_pool_soft')
+                .setDisplaySize(cfg.radius * 2.15, cfg.radius * 2.15)
+                .setTint(cfg.color)
+                .setAlpha(cfg.state === 'off' ? 0 : basePenumbraAlpha)
+                .setBlendMode(Phaser.BlendModes.ADD)
+                .setDepth(3.2);
+
+            // 2. Detailed top-down fixture sprite pivoted at bulb center (cfg.x, cfg.y)
+            const fixture = this.add.image(cfg.x, cfg.y, fixtureKey)
+                .setRotation(armAngle)
+                .setDepth(11.1);
+            if (this.isWebGL) fixture.setLighting(true);
+
+            // 3. Glowing bulb glass diffuser + hot inner filament/LED core
+            let bulb;
+            let bulbCore;
+            if (kind === 'tube')
+            {
+                bulb = this.add.rectangle(cfg.x, cfg.y, 5.5, 21, cfg.color, 0.95)
+                    .setRotation(armAngle)
+                    .setDepth(11.4);
+                bulbCore = this.add.rectangle(cfg.x, cfg.y, 2.2, 18, 0xffffff, 0.92)
+                    .setRotation(armAngle)
+                    .setDepth(11.5);
+            }
+            else if (kind === 'atm')
+            {
+                bulb = this.add.rectangle(cfg.x, cfg.y, 6, 25, cfg.color, 0.96)
+                    .setRotation(armAngle)
+                    .setDepth(11.4);
+                bulbCore = this.add.rectangle(cfg.x, cfg.y, 2.5, 22, 0xffffff, 0.95)
+                    .setRotation(armAngle)
+                    .setDepth(11.5);
+            }
+            else if (kind === 'gate')
+            {
+                bulb = this.add.circle(cfg.x, cfg.y, 8.2, cfg.color, 0.96).setDepth(11.4);
+                bulbCore = this.add.circle(cfg.x, cfg.y, 4.0, 0xf2fff8, 0.95).setDepth(11.5);
+            }
+            else if (kind === 'gali')
+            {
+                bulb = this.add.circle(cfg.x, cfg.y, 3.6, cfg.color, 0.95).setDepth(11.4);
+                bulbCore = this.add.circle(cfg.x, cfg.y, 1.7, 0xfff8e6, 0.94).setDepth(11.5);
+            }
+            else
+            {
+                // Cobrahead sodium lens slightly forward along cantilever arm
+                const lx = cfg.x + Math.cos(armAngle) * 2.5;
+                const ly = cfg.y + Math.sin(armAngle) * 2.5;
+                bulb = this.add.ellipse(lx, ly, 10.5, 6.8, cfg.color, 0.96)
+                    .setRotation(armAngle)
+                    .setDepth(11.4);
+                bulbCore = this.add.ellipse(lx, ly, 5.2, 3.2, 0xfff7e2, 0.96)
+                    .setRotation(armAngle)
+                    .setDepth(11.5);
+            }
+
+            // 4. Overhead tight bloom flare with delicate optical diffraction streaks
+            const bloomSize = kind === 'gate' ? 92 : kind === 'atm' ? 84 : kind === 'gali' ? 46 : 72;
+            const baseBloomAlpha = kind === 'gali' ? 0.34 : kind === 'gate' ? 0.62 : kind === 'atm' ? 0.56 : 0.48;
+            const bloom = this.add.image(cfg.x, cfg.y, 'lamp_halo_bloom')
+                .setDisplaySize(bloomSize, bloomSize)
+                .setTint(cfg.color)
+                .setAlpha(cfg.state === 'off' ? 0 : baseBloomAlpha)
+                .setBlendMode(Phaser.BlendModes.ADD)
+                .setDepth(12.2);
+
+            // 5. WebGL dynamic light (keeps exact maxLights budget) or Canvas fallback
             let light = null;
             let halo = null;
 
             if (this.isWebGL)
             {
                 light = this.lights.addLight(cfg.x, cfg.y, cfg.radius * 1.15, cfg.color, cfg.intensity * 1.12, 110);
-                halo = this.add.pointlight(cfg.x, cfg.y, cfg.color, cfg.radius * 0.30, 0.085, 0.14).setDepth(12);
+                halo = this.add.pointlight(cfg.x, cfg.y, cfg.color, cfg.radius * 0.24, 0.055, 0.16).setDepth(12.0);
             }
             else
             {
-                halo = this.add.circle(cfg.x, cfg.y, cfg.radius * 0.55, cfg.color, 0.14).setDepth(12);
+                halo = this.add.image(cfg.x, cfg.y, 'lamp_pool_soft')
+                    .setDisplaySize(cfg.radius * 1.1, cfg.radius * 1.1)
+                    .setTint(cfg.color)
+                    .setAlpha(0.14)
+                    .setBlendMode(Phaser.BlendModes.ADD)
+                    .setDepth(12.0);
+            }
+
+            // 6. Subtle orbiting night moths/insects around active warm & tube lamps
+            const moths = [];
+            if (cfg.state !== 'off' && kind !== 'atm' && kind !== 'gate' && Math.random() < 0.7)
+            {
+                const mothCount = kind === 'gali' ? 1 : 2;
+                for (let i = 0; i < mothCount; i++)
+                {
+                    const spr = this.add.image(cfg.x, cfg.y, 'lamp_moth')
+                        .setScale(0.6 + Math.random() * 0.35)
+                        .setAlpha(0.55 + Math.random() * 0.3)
+                        .setBlendMode(Phaser.BlendModes.ADD)
+                        .setDepth(12.4);
+                    moths.push({
+                        sprite: spr,
+                        radiusX: 12 + Math.random() * 14,
+                        radiusY: 9 + Math.random() * 12,
+                        speed: (1.5 + Math.random() * 1.4) * (Math.random() < 0.5 ? 1 : -1),
+                        angle: Math.random() * Math.PI * 2,
+                        wobble: 2 + Math.random() * 3
+                    });
+                }
+            }
+
+            const phase = Math.random() * Math.PI * 2;
+            const isOff = cfg.state === 'off';
+            if (isOff)
+            {
+                bulb.setFillStyle(0x23252d, 1);
+                bulbCore.setVisible(false);
+                if (light) light.setVisible(false);
+                if (halo) halo.setVisible(false);
             }
 
             this.lamps.push({
                 ...cfg,
-                active: cfg.state !== 'off',
+                kind,
+                armAngle,
+                active: !isOff,
                 baseIntensity: cfg.intensity,
-                pole,
+                basePoolAlpha,
+                basePenumbraAlpha,
+                baseBloomAlpha,
+                basePoolW: poolScale,
+                basePoolH: isRectPool ? poolScale * 0.78 : poolScale,
+                pole: fixture,
+                fixture,
                 bulb,
+                bulbCore,
+                groundPool,
+                groundPenumbra,
+                bloom,
                 light,
                 halo,
-                phase: Math.random() * Math.PI * 2
+                moths,
+                phase
             });
         }
+    }
+
+    setLampExtinguished (lamp, withFlash = true)
+    {
+        if (!lamp) return;
+        lamp.active = false;
+
+        if (lamp.light) lamp.light.setVisible(false);
+        if (lamp.halo) lamp.halo.setVisible(false);
+        lamp.groundPool?.setVisible(false);
+        lamp.groundPenumbra?.setVisible(false);
+        for (const m of lamp.moths ?? [])
+        {
+            m.sprite.setVisible(false);
+        }
+
+        if (withFlash && lamp.bloom)
+        {
+            // Brief electric-arc pop followed by hot filament ember fade-out
+            lamp.bloom.setVisible(true);
+            lamp.bloom.setTint(0xffe7b8);
+            lamp.bloom.setAlpha(0.95);
+            lamp.bloom.setScale(lamp.bloom.scaleX * 1.45, lamp.bloom.scaleY * 1.45);
+            this.tweens.add({
+                targets: lamp.bloom,
+                alpha: 0,
+                duration: 280,
+                ease: 'Quad.easeOut',
+                onComplete: () => lamp.bloom.setVisible(false)
+            });
+
+            if (lamp.bulbCore)
+            {
+                lamp.bulbCore.setFillStyle(0xff8a3d, 0.85);
+                this.tweens.add({
+                    targets: lamp.bulbCore,
+                    alpha: 0,
+                    duration: 520,
+                    ease: 'Cubic.easeOut',
+                    onComplete: () => lamp.bulbCore.setVisible(false)
+                });
+            }
+        }
+        else
+        {
+            lamp.bloom?.setVisible(false);
+            lamp.bulbCore?.setVisible(false);
+        }
+
+        lamp.bulb?.setFillStyle(0x23252d, 1);
+        lamp.bulb?.setAlpha(1);
     }
 
     buildPickups ()
@@ -1073,23 +1266,80 @@ export class GameScene extends Phaser.Scene
             this.showThought(THOUGHTS.batteryDead, 3800);
         }
 
-        // 3. Lamps flickering & track nearest active lamp for electrical buzz
+        // 3. Lamps flickering, breathing, moth orbits & track nearest active lamp for electrical buzz
         this.flickerTimer += dt;
+        const camView = this.cameras.main.worldView;
         let nearestLamp = null;
         for (const l of this.lamps)
         {
             let flickerOn = true;
-            if (l.active && l.state === 'flicker')
-            {
-                const wave = Math.sin(this.flickerTimer * 9 + l.phase) * Math.sin(this.flickerTimer * 23 + l.phase * 2);
-                flickerOn = wave > -0.58;
-                const mult = flickerOn ? (0.75 + Math.abs(wave) * 0.35) : 0.12;
-                if (l.light) l.light.setIntensity(l.baseIntensity * mult);
-                if (l.halo) l.halo.setAlpha(flickerOn ? 1 : 0.2);
-                l.bulb.setAlpha(flickerOn ? 1 : 0.25);
-            }
             if (l.active)
             {
+                let mult = 1;
+                if (l.state === 'flicker')
+                {
+                    if (l.kind === 'tube')
+                    {
+                        // Crisp fluorescent ballast stutter drops
+                        const s = Math.sin(this.flickerTimer * 14 + l.phase) * Math.sin(this.flickerTimer * 37 + l.phase * 1.7);
+                        flickerOn = s > -0.48;
+                        mult = flickerOn ? (0.86 + Math.abs(s) * 0.2) : 0.16;
+                    }
+                    else if (l.kind === 'gali')
+                    {
+                        // Erratic sputtering filament bulb in narrow lane
+                        const s = Math.sin(this.flickerTimer * 11 + l.phase) * Math.cos(this.flickerTimer * 29 + l.phase * 2.3);
+                        flickerOn = s > -0.42;
+                        mult = flickerOn ? (0.72 + Math.abs(s) * 0.38) : 0.08;
+                    }
+                    else
+                    {
+                        // Worn sodium voltage dip hum
+                        const wave = Math.sin(this.flickerTimer * 9 + l.phase) * Math.sin(this.flickerTimer * 23 + l.phase * 2);
+                        flickerOn = wave > -0.58;
+                        mult = flickerOn ? (0.78 + Math.abs(wave) * 0.30) : 0.14;
+                    }
+                }
+                else if (l.kind === 'gate')
+                {
+                    // Gentle welcoming safe-beacon breathing pulse
+                    mult = 0.90 + Math.sin(this.flickerTimer * 2.2 + l.phase) * 0.12;
+                }
+                else if (l.kind === 'atm')
+                {
+                    // Subtle steady LED shimmer
+                    mult = 0.97 + Math.sin(this.flickerTimer * 5.5 + l.phase) * 0.03;
+                }
+                else
+                {
+                    // Faint living electrical hum on steady sodium lamps
+                    mult = 0.96 + Math.sin(this.flickerTimer * 3.1 + l.phase) * 0.04;
+                }
+
+                if (l.light) l.light.setIntensity(l.baseIntensity * mult);
+                if (l.halo) l.halo.setAlpha(flickerOn ? (0.55 + mult * 0.45) : 0.18);
+                if (l.groundPool) l.groundPool.setAlpha(l.basePoolAlpha * mult);
+                if (l.groundPenumbra) l.groundPenumbra.setAlpha(l.basePenumbraAlpha * mult);
+                if (l.bloom) l.bloom.setAlpha(l.baseBloomAlpha * mult);
+                l.bulb.setAlpha(flickerOn ? Math.min(1, 0.72 + mult * 0.28) : 0.24);
+                if (l.bulbCore) l.bulbCore.setAlpha(flickerOn ? Math.min(1, 0.65 + mult * 0.35) : 0.08);
+
+                // Animate orbiting moths only when lamp is on-screen
+                if (l.moths?.length && camView.contains(l.x, l.y))
+                {
+                    for (const m of l.moths)
+                    {
+                        m.angle += m.speed * dt;
+                        const w = Math.sin(this.flickerTimer * 4.5 + m.angle * 2) * m.wobble;
+                        m.sprite.setPosition(
+                            l.x + Math.cos(m.angle) * (m.radiusX + w),
+                            l.y + Math.sin(m.angle * 1.15) * (m.radiusY + w * 0.6)
+                        );
+                        m.sprite.setRotation(m.angle + Math.PI / 2);
+                        m.sprite.setAlpha(flickerOn ? 0.68 : 0.16);
+                    }
+                }
+
                 const dist = Phaser.Math.Distance.Between(this.player.x, this.player.y, l.x, l.y);
                 if (!nearestLamp || dist < nearestLamp.distance)
                 {
@@ -1472,10 +1722,7 @@ export class GameScene extends Phaser.Scene
             this.time.delayedCall(750, () =>
             {
                 if (this.gameEnded) return;
-                targetLamp.active = false;
-                if (targetLamp.light) targetLamp.light.setVisible(false);
-                if (targetLamp.halo) targetLamp.halo.setVisible(false);
-                targetLamp.bulb.setFillStyle(0x23252d, 1);
+                this.setLampExtinguished(targetLamp, true);
                 this.audio?.playLampPop();
             });
         }
@@ -1835,10 +2082,7 @@ export class GameScene extends Phaser.Scene
                 }
                 else
                 {
-                    l.active = false;
-                    if (l.light) l.light.setVisible(false);
-                    if (l.halo) l.halo.setVisible(false);
-                    l.bulb.setFillStyle(0x20222b, 1);
+                    this.setLampExtinguished(l, true);
                 }
             }
         }

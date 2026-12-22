@@ -130,51 +130,52 @@ export const SIGNS = [
 ];
 
 // Streetlamps & light sources (keep count under maxLights: 44 including torch, glow, headlights)
+// armAngle (radians): direction from pole base toward the lamp head (0 = pole on left, head pointing right)
 export const STREETLAMPS = [
     // Metro Exit
-    { id: 'metro_1', x: 260, y: 1810, radius: 225, color: COLORS.lampTube, intensity: 1.9, safe: true, state: 'on' },
-    { id: 'metro_2', x: 280, y: 1500, radius: 185, color: COLORS.lampWarm, intensity: 1.55, safe: true, state: 'on' },
+    { id: 'metro_1', x: 260, y: 1810, radius: 225, color: COLORS.lampTube, intensity: 1.9, safe: true, state: 'on', kind: 'tube', armAngle: 0 },
+    { id: 'metro_2', x: 280, y: 1500, radius: 185, color: COLORS.lampWarm, intensity: 1.55, safe: true, state: 'on', kind: 'sodium', armAngle: Math.PI },
 
     // 3-Way Junction (encounter target: chai malfunction)
-    { id: 'chai_lamp', x: 450, y: 1290, radius: 220, color: COLORS.lampWarm, intensity: 1.8, safe: true, state: 'on', encounterTarget: 'chai' },
+    { id: 'chai_lamp', x: 450, y: 1290, radius: 220, color: COLORS.lampWarm, intensity: 1.8, safe: true, state: 'on', kind: 'sodium', armAngle: -Math.PI / 2, encounterTarget: 'chai' },
 
     // Route 1: Main Road (longer, widest, well lit)
-    { id: 'main_1', x: 740, y: 1670, radius: 215, color: COLORS.lampWarm, intensity: 1.7, safe: true, state: 'on' },
-    { id: 'main_2', x: 1180, y: 1660, radius: 205, color: COLORS.lampWarm, intensity: 1.6, safe: true, state: 'on' },
-    { id: 'main_3', x: 1560, y: 1665, radius: 180, color: COLORS.lampDim, intensity: 1.35, safe: true, state: 'flicker', encounterTarget: 'alt_flicker' },
-    { id: 'atm_light', x: 1910, y: 1805, radius: 230, color: COLORS.atmCyan, intensity: 2.0, safe: true, state: 'on' },
-    { id: 'main_4', x: 2340, y: 1665, radius: 210, color: COLORS.lampWarm, intensity: 1.65, safe: true, state: 'on' },
-    { id: 'main_5', x: 2760, y: 1670, radius: 215, color: COLORS.lampWarm, intensity: 1.65, safe: true, state: 'on' },
-    { id: 'east_1', x: 3050, y: 1320, radius: 210, color: COLORS.lampWarm, intensity: 1.6, safe: true, state: 'on' },
-    { id: 'east_2', x: 3050, y: 950, radius: 200, color: COLORS.lampWarm, intensity: 1.55, safe: true, state: 'on' },
+    { id: 'main_1', x: 740, y: 1670, radius: 215, color: COLORS.lampWarm, intensity: 1.7, safe: true, state: 'on', kind: 'sodium', armAngle: Math.PI / 2 },
+    { id: 'main_2', x: 1180, y: 1660, radius: 205, color: COLORS.lampWarm, intensity: 1.6, safe: true, state: 'on', kind: 'sodium', armAngle: -Math.PI / 2 },
+    { id: 'main_3', x: 1560, y: 1665, radius: 180, color: COLORS.lampDim, intensity: 1.35, safe: true, state: 'flicker', kind: 'sodium', armAngle: Math.PI / 2, encounterTarget: 'alt_flicker' },
+    { id: 'atm_light', x: 1910, y: 1805, radius: 230, color: COLORS.atmCyan, intensity: 2.0, safe: true, state: 'on', kind: 'atm', armAngle: -Math.PI / 2 },
+    { id: 'main_4', x: 2340, y: 1665, radius: 210, color: COLORS.lampWarm, intensity: 1.65, safe: true, state: 'on', kind: 'sodium', armAngle: -Math.PI / 2 },
+    { id: 'main_5', x: 2760, y: 1670, radius: 215, color: COLORS.lampWarm, intensity: 1.65, safe: true, state: 'on', kind: 'sodium', armAngle: Math.PI / 2 },
+    { id: 'east_1', x: 3050, y: 1320, radius: 210, color: COLORS.lampWarm, intensity: 1.6, safe: true, state: 'on', kind: 'sodium', armAngle: Math.PI },
+    { id: 'east_2', x: 3050, y: 950, radius: 200, color: COLORS.lampWarm, intensity: 1.55, safe: true, state: 'on', kind: 'sodium', armAngle: Math.PI },
 
     // Route 2: Commercial Street (brighter shop tubes mixed with flickering bulbs)
-    { id: 'comm_1', x: 750, y: 1020, radius: 200, color: COLORS.lampTube, intensity: 1.6, safe: true, state: 'on' },
-    { id: 'comm_2', x: 1160, y: 930, radius: 200, color: COLORS.shopWarm, intensity: 1.55, safe: true, state: 'on' },
-    { id: 'comm_3', x: 1490, y: 930, radius: 185, color: COLORS.lampTube, intensity: 1.4, safe: true, state: 'flicker', encounterTarget: 'alt_flicker' },
-    { id: 'comm_4', x: 1760, y: 740, radius: 180, color: COLORS.lampWarm, intensity: 1.45, safe: true, state: 'on' },
-    { id: 'cross_mid', x: 2400, y: 945, radius: 160, color: COLORS.lampDim, intensity: 1.2, safe: true, state: 'flicker' },
+    { id: 'comm_1', x: 750, y: 1020, radius: 200, color: COLORS.lampTube, intensity: 1.6, safe: true, state: 'on', kind: 'tube', armAngle: Math.PI },
+    { id: 'comm_2', x: 1160, y: 930, radius: 200, color: COLORS.shopWarm, intensity: 1.55, safe: true, state: 'on', kind: 'tube', armAngle: Math.PI / 2 },
+    { id: 'comm_3', x: 1490, y: 930, radius: 185, color: COLORS.lampTube, intensity: 1.4, safe: true, state: 'flicker', kind: 'tube', armAngle: -Math.PI / 2, encounterTarget: 'alt_flicker' },
+    { id: 'comm_4', x: 1760, y: 740, radius: 180, color: COLORS.lampWarm, intensity: 1.45, safe: true, state: 'on', kind: 'sodium', armAngle: 0 },
+    { id: 'cross_mid', x: 2400, y: 945, radius: 160, color: COLORS.lampDim, intensity: 1.2, safe: true, state: 'flicker', kind: 'sodium', armAngle: Math.PI / 2 },
 
     // Route 3: Shortcut Gali (mostly dark, sparse eerie bulbs)
-    { id: 'gali_dead', x: 285, y: 800, radius: 120, color: COLORS.lampDim, intensity: 0.75, safe: false, state: 'flicker' },
-    { id: 'gali_mid', x: 640, y: 520, radius: 120, color: COLORS.lampDim, intensity: 0.65, safe: false, state: 'flicker' },
-    { id: 'gali_alcove', x: 1000, y: 425, radius: 135, color: COLORS.lampWarm, intensity: 0.95, safe: true, state: 'flicker' },
-    { id: 'gali_end', x: 1390, y: 520, radius: 120, color: COLORS.lampDim, intensity: 0.7, safe: false, state: 'flicker' },
+    { id: 'gali_dead', x: 285, y: 800, radius: 120, color: COLORS.lampDim, intensity: 0.75, safe: false, state: 'flicker', kind: 'gali', armAngle: 0 },
+    { id: 'gali_mid', x: 640, y: 520, radius: 120, color: COLORS.lampDim, intensity: 0.65, safe: false, state: 'flicker', kind: 'gali', armAngle: Math.PI / 2 },
+    { id: 'gali_alcove', x: 1000, y: 425, radius: 135, color: COLORS.lampWarm, intensity: 0.95, safe: true, state: 'flicker', kind: 'gali', armAngle: Math.PI / 2 },
+    { id: 'gali_end', x: 1390, y: 520, radius: 120, color: COLORS.lampDim, intensity: 0.7, safe: false, state: 'flicker', kind: 'gali', armAngle: -Math.PI / 2 },
 
     // Upper Crossing
-    { id: 'cross_1', x: 1790, y: 510, radius: 185, color: COLORS.lampWarm, intensity: 1.45, safe: true, state: 'on' },
+    { id: 'cross_1', x: 1790, y: 510, radius: 185, color: COLORS.lampWarm, intensity: 1.45, safe: true, state: 'on', kind: 'sodium', armAngle: Math.PI },
 
     // Park Edge & Service Lane
-    { id: 'park_1', x: 2240, y: 190, radius: 170, color: COLORS.lampTube, intensity: 1.25, safe: true, state: 'flicker' },
-    { id: 'park_2', x: 2660, y: 190, radius: 165, color: COLORS.lampTube, intensity: 1.2, safe: true, state: 'on' },
-    { id: 'service_1', x: 2420, y: 580, radius: 125, color: COLORS.lampDim, intensity: 0.75, safe: false, state: 'flicker' },
+    { id: 'park_1', x: 2240, y: 190, radius: 170, color: COLORS.lampTube, intensity: 1.25, safe: true, state: 'flicker', kind: 'tube', armAngle: Math.PI / 2 },
+    { id: 'park_2', x: 2660, y: 190, radius: 165, color: COLORS.lampTube, intensity: 1.2, safe: true, state: 'on', kind: 'tube', armAngle: Math.PI / 2 },
+    { id: 'service_1', x: 2420, y: 580, radius: 125, color: COLORS.lampDim, intensity: 0.75, safe: false, state: 'flicker', kind: 'gali', armAngle: -Math.PI / 2 },
 
     // Final stretch (Encounter: blackout/brownout target)
-    { id: 'final_1', x: 3050, y: 620, radius: 195, color: COLORS.lampWarm, intensity: 1.5, safe: true, state: 'on', encounterTarget: 'blackout' },
-    { id: 'final_2', x: 3050, y: 410, radius: 180, color: COLORS.lampWarm, intensity: 1.45, safe: true, state: 'on', encounterTarget: 'blackout' },
+    { id: 'final_1', x: 3050, y: 620, radius: 195, color: COLORS.lampWarm, intensity: 1.5, safe: true, state: 'on', kind: 'sodium', armAngle: Math.PI, encounterTarget: 'blackout' },
+    { id: 'final_2', x: 3050, y: 410, radius: 180, color: COLORS.lampWarm, intensity: 1.45, safe: true, state: 'on', kind: 'sodium', armAngle: Math.PI, encounterTarget: 'blackout' },
 
     // Home Apartment Gate (always bright green/warm safe beacon!)
-    { id: 'gate_beacon', x: 3120, y: 230, radius: 270, color: COLORS.gateGreen, intensity: 2.2, safe: true, state: 'on' }
+    { id: 'gate_beacon', x: 3120, y: 230, radius: 270, color: COLORS.gateGreen, intensity: 2.2, safe: true, state: 'on', kind: 'gate', armAngle: 0 }
 ];
 
 // Core powerbank pickups (plus 1 extra randomized bonus pickup placed by RunDirector)

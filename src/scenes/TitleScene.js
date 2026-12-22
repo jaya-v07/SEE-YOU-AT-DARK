@@ -278,47 +278,126 @@ export class TitleScene extends Phaser.Scene
             bg.fillRect(wx * width, wy * height, 8, 12);
         });
 
-        // Right-side solitary streetlight pole + layered warm sodium light cone
+        // Right-side solitary streetlight pole + feathered volumetric sodium beam
         const lampX = width * 0.73;
         const lampTopY = height * 0.33;
+        const headX = lampX - 44;
+        const headY = lampTopY + 12;
 
-        const pole = this.add.graphics();
-        pole.lineStyle(3.5, 0x3a4254, 1);
-        pole.lineBetween(lampX, height, lampX, lampTopY);
-        pole.lineBetween(lampX, lampTopY, lampX - 30, lampTopY);
+        // Smooth feathered volumetric beam texture (replaces hard flat triangles)
+        if (!this.textures.exists('title_lamp_beam'))
+        {
+            const bw = 380;
+            const bh = 460;
+            const canvas = this.textures.createCanvas('title_lamp_beam', bw, bh);
+            const ctx = canvas.getContext();
 
-        const coneOuter = this.add.graphics();
-        coneOuter.fillStyle(0xdca452, 0.11);
-        coneOuter.fillTriangle(
-            lampX - 30, lampTopY + 3,
-            lampX - 185, height,
-            lampX + 125, height
-        );
+            // Draw many soft overlapping horizontal slices for smooth feathered edges
+            const steps = 115;
+            for (let i = 0; i < steps; i++)
+            {
+                const t = i / (steps - 1);
+                const y = t * bh;
+                const sliceH = bh / steps + 1.5;
+                const halfW = 10 + t * (bw * 0.46);
+                const hGrad = ctx.createLinearGradient(bw / 2 - halfW, y, bw / 2 + halfW, y);
+                const edgeA = Math.pow(1 - t, 1.35) * 0.30 + 0.025 * (1 - t * 0.4);
+                hGrad.addColorStop(0.0, 'rgba(255, 200, 112, 0)');
+                hGrad.addColorStop(0.22, `rgba(245, 186, 98, ${(edgeA * 0.35).toFixed(4)})`);
+                hGrad.addColorStop(0.5, `rgba(255, 218, 146, ${edgeA.toFixed(4)})`);
+                hGrad.addColorStop(0.78, `rgba(245, 186, 98, ${(edgeA * 0.35).toFixed(4)})`);
+                hGrad.addColorStop(1.0, 'rgba(255, 200, 112, 0)');
+                ctx.fillStyle = hGrad;
+                ctx.fillRect(bw / 2 - halfW, y, halfW * 2, sliceH);
+            }
 
-        const coneInner = this.add.graphics();
-        coneInner.fillStyle(0xeec078, 0.13);
-        coneInner.fillTriangle(
-            lampX - 30, lampTopY + 3,
-            lampX - 105, height,
-            lampX + 45, height
-        );
+            // Soft tight inner shaft right under the lens
+            ctx.globalCompositeOperation = 'lighter';
+            const coreGrad = ctx.createRadialGradient(bw / 2, 6, 2, bw / 2, 110, 130);
+            coreGrad.addColorStop(0.0, 'rgba(255, 236, 185, 0.32)');
+            coreGrad.addColorStop(0.45, 'rgba(246, 194, 112, 0.09)');
+            coreGrad.addColorStop(1.0, 'rgba(246, 194, 112, 0)');
+            ctx.fillStyle = coreGrad;
+            ctx.fillRect(0, 0, bw, 250);
+            ctx.globalCompositeOperation = 'source-over';
+            canvas.refresh();
+        }
 
-        // Soft feathered bulb halo + bulb core
-        const bulbHalo = this.add.image(lampX - 30, lampTopY + 3, 'title_radial_glow')
-            .setDisplaySize(96, 96)
-            .setAlpha(0.55)
+        const beamHeight = height - headY;
+        const beamSprite = this.add.image(headX, headY, 'title_lamp_beam')
+            .setOrigin(0.5, 0)
+            .setDisplaySize(370, beamHeight)
+            .setAlpha(0.92)
             .setBlendMode(Phaser.BlendModes.ADD);
-        const bulb = this.add.circle(lampX - 30, lampTopY + 3, 4.5, 0xf2c983, 0.96);
 
-        // Slow, unsettling lamp flicker
-        this.tweens.add({
-            targets: [ coneOuter, coneInner, bulbHalo, bulb ],
-            alpha: 0.62,
-            duration: 2100,
-            yoyo: true,
-            repeat: -1,
-            ease: 'Sine.easeInOut'
-        });
+        // Detailed tapered steel pole, curved gooseneck arm & cobrahead hood
+        const pole = this.add.graphics();
+
+        // Feeder wire drooping gracefully from overhead utility line to the pole top
+        pole.lineStyle(1.1, 0x2f374a, 0.85);
+        pole.beginPath();
+        pole.moveTo(lampX + 120, height * 0.168);
+        pole.lineTo(lampX + 60, height * 0.255);
+        pole.lineTo(lampX + 3, lampTopY + 18);
+        pole.strokePath();
+
+        // Tapered pole shaft
+        pole.fillStyle(0x283040, 1);
+        pole.fillPoints([
+            { x: lampX - 6.5, y: height },
+            { x: lampX + 6.5, y: height },
+            { x: lampX + 3.4, y: lampTopY + 26 },
+            { x: lampX - 3.4, y: lampTopY + 26 }
+        ], true);
+        // Subtle warm rim highlight on left (lit) side of pole
+        pole.lineStyle(1.2, 0x5c667c, 0.78);
+        pole.lineBetween(lampX - 5.8, height, lampX - 3.1, lampTopY + 26);
+
+        // Base flange & inspection service hatch
+        pole.fillStyle(0x1f2532, 1);
+        pole.fillRect(lampX - 11, height * 0.84, 22, height * 0.02);
+        pole.lineStyle(1, 0x4b556b, 0.8);
+        pole.strokeRect(lampX - 11, height * 0.84, 22, height * 0.02);
+        pole.fillStyle(0x323b4d, 1);
+        pole.fillRect(lampX - 2.5, height * 0.71, 5, 18);
+
+        // Curved gooseneck cantilever arm
+        const curve = new Phaser.Curves.QuadraticBezier(
+            new Phaser.Math.Vector2(lampX, lampTopY + 30),
+            new Phaser.Math.Vector2(lampX - 2, lampTopY - 2),
+            new Phaser.Math.Vector2(headX + 8, headY - 5)
+        );
+        const pts = curve.getPoints(16);
+        pole.lineStyle(4.5, 0x353e50, 1);
+        pole.strokePoints(pts);
+        pole.lineStyle(1.2, 0x67728a, 0.75);
+        pole.strokePoints(pts.map((p) => new Phaser.Math.Vector2(p.x - 1.2, p.y - 1.2)));
+
+        // Subtle diagonal support gusset brace
+        pole.lineStyle(1.6, 0x424c61, 0.9);
+        pole.lineBetween(lampX - 2, lampTopY + 46, lampX - 24, lampTopY + 13);
+
+        // Sculpted die-cast cobrahead lamp hood
+        pole.fillStyle(0x2a3140, 1);
+        pole.fillRoundedRect(headX - 18, headY - 12, 34, 12, 5);
+        pole.fillStyle(0x4b556b, 0.95);
+        pole.fillRoundedRect(headX - 16, headY - 12, 30, 5, 3);
+        pole.lineStyle(1, 0x737f99, 0.7);
+        pole.strokeRoundedRect(headX - 18, headY - 12, 34, 12, 5);
+
+        // Inner warm lens bay glow + hot filament core
+        const lensGlow = this.add.ellipse(headX - 2, headY + 0.5, 22, 6, 0xf2bf6d, 0.95);
+        const bulbCore = this.add.ellipse(headX - 2, headY + 1, 11, 3.2, 0xfff8e6, 0.98);
+
+        // Soft feathered bulb halo (multi-layered bloom)
+        const bulbHaloOuter = this.add.image(headX - 2, headY + 1, 'title_radial_glow')
+            .setDisplaySize(165, 165)
+            .setAlpha(0.46)
+            .setBlendMode(Phaser.BlendModes.ADD);
+        const bulbHaloInner = this.add.image(headX - 2, headY + 1, 'title_radial_glow')
+            .setDisplaySize(72, 72)
+            .setAlpha(0.68)
+            .setBlendMode(Phaser.BlendModes.ADD);
 
         // Foreground wet-road asphalt with subtle lit pool & lane dashes
         bg.fillStyle(0x161a24, 0.95);
@@ -332,10 +411,38 @@ export class TitleScene extends Phaser.Scene
             bg.fillRect(rx, height * 0.915, 42, 2);
         }
 
-        this.add.image(lampX - 30, height * 0.895, 'title_radial_glow')
-            .setDisplaySize(360, 74)
-            .setAlpha(0.38)
+        const roadPool = this.add.image(headX, height * 0.895, 'title_radial_glow')
+            .setDisplaySize(410, 82)
+            .setAlpha(0.44)
             .setBlendMode(Phaser.BlendModes.ADD);
+
+        // Subtle orbiting moths drawn to the warm sodium lamp
+        this.titleMoths = [];
+        for (let i = 0; i < 4; i++)
+        {
+            const m = this.add.circle(headX, headY + 26, 1.4, 0xfff0d1, 0.55)
+                .setBlendMode(Phaser.BlendModes.ADD);
+            this.titleMoths.push({
+                sprite: m,
+                cx: headX - 2,
+                cy: headY + 24 + i * 8,
+                rx: 18 + i * 9,
+                ry: 7 + i * 3,
+                speed: (1.2 + i * 0.35) * (i % 2 === 0 ? 1 : -1),
+                angle: Math.random() * Math.PI * 2
+            });
+        }
+
+        // Save refs for organic sodium flicker in update()
+        this.titleLampRefs = {
+            beamSprite,
+            lensGlow,
+            bulbCore,
+            bulbHaloOuter,
+            bulbHaloInner,
+            roadPool
+        };
+        this.titleFlickerTime = 0;
 
         // Atmospheric drifting dust / night mist particles
         for (let i = 0; i < 24; i++)
@@ -358,6 +465,38 @@ export class TitleScene extends Phaser.Scene
                 yoyo: true,
                 ease: 'Sine.easeInOut'
             });
+        }
+    }
+
+    update (time, delta)
+    {
+        if (!this.titleLampRefs) return;
+        const dt = Math.min(delta / 1000, 0.05);
+        this.titleFlickerTime += dt;
+        const t = this.titleFlickerTime;
+
+        // Organic slow warm hum with rare subtle electrical sputter dips
+        const breathe = 0.88 + Math.sin(t * 2.1) * 0.08 + Math.sin(t * 5.7) * 0.04;
+        const dipWave = Math.sin(t * 11.3) * Math.sin(t * 27.1);
+        const stutter = dipWave > 0.86 ? 0.56 : 1.0;
+        const mult = breathe * stutter;
+
+        const r = this.titleLampRefs;
+        r.beamSprite.setAlpha(0.90 * mult);
+        r.lensGlow.setAlpha(0.95 * mult);
+        r.bulbCore.setAlpha(0.98 * mult);
+        r.bulbHaloOuter.setAlpha(0.46 * mult);
+        r.bulbHaloInner.setAlpha(0.68 * mult);
+        r.roadPool.setAlpha(0.44 * mult);
+
+        for (const m of this.titleMoths)
+        {
+            m.angle += m.speed * dt;
+            m.sprite.setPosition(
+                m.cx + Math.cos(m.angle) * m.rx,
+                m.cy + Math.sin(m.angle * 1.4) * m.ry
+            );
+            m.sprite.setAlpha(0.35 + 0.30 * mult);
         }
     }
 }
