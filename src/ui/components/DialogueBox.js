@@ -207,6 +207,15 @@ export class DialogueBox
                     letterSpacing: 0.3
                 }).setOrigin(0, 0.5);
 
+                const hintTxt = choice.hint
+                    ? this.scene.add.text(rx + innerW - 10, ry + rowH / 2, choice.hint, {
+                        fontFamily: UI_FONTS.mono,
+                        fontSize: '9px',
+                        color: '#9c968a',
+                        letterSpacing: 0.6
+                    }).setOrigin(1, 0.5)
+                    : null;
+
                 const hit = this.scene.add.zone(rx, ry, innerW, rowH)
                     .setOrigin(0, 0)
                     .setInteractive({ useHandCursor: true });
@@ -222,8 +231,11 @@ export class DialogueBox
                     this.confirmChoice();
                 });
 
-                this.container.add([ bg, bar, arrow, keyBadgeBg, keyBadgeTxt, txt, hit ]);
-                this.choiceRows.push({ bg, bar, arrow, keyBadgeBg, keyBadgeTxt, txt });
+                const items = hintTxt
+                    ? [ bg, bar, arrow, keyBadgeBg, keyBadgeTxt, txt, hintTxt, hit ]
+                    : [ bg, bar, arrow, keyBadgeBg, keyBadgeTxt, txt, hit ];
+                this.container.add(items);
+                this.choiceRows.push({ bg, bar, arrow, keyBadgeBg, keyBadgeTxt, txt, hintTxt });
             });
 
             this.refreshChoices();
@@ -246,6 +258,10 @@ export class DialogueBox
             row.keyBadgeTxt.setColor(active ? '#f5d293' : '#a8a399');
             row.txt.setColor(active ? '#f8f5ee' : '#c0bbb0');
             row.txt.setFontStyle(active ? 'bold' : 'normal');
+            if (row.hintTxt)
+            {
+                row.hintTxt.setColor(active ? '#e5b56c' : '#8f8a80');
+            }
         });
     }
 

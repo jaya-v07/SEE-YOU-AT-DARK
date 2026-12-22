@@ -246,7 +246,7 @@ export class SmartphoneOverlay
     {
         if (!this.isOpen) return;
 
-        const extraMins = Math.floor((this.state.elapsedSec || 0) / 20);
+        const extraMins = Math.floor((this.state.elapsedSec || 0) / 25);
         const totalMins = 42 + extraMins;
         const hour = totalMins >= 60 ? 12 : 11;
         const min = totalMins % 60;
@@ -321,7 +321,11 @@ export class SmartphoneOverlay
         // Draw roads & alleys
         for (const r of ROADS)
         {
-            const color = r.kind === 'asphalt' ? 0x242833 : r.kind === 'gali' ? 0x171920 : r.kind === 'grass' ? 0x16211c : 0x20242e;
+            const color = r.kind === 'asphalt' ? 0x242833
+                : r.kind === 'market' ? 0x333749
+                    : r.kind === 'gali' ? 0x171920
+                        : r.kind === 'grass' ? 0x16211c
+                            : 0x20242e;
             gfx.fillStyle(color, 1);
             gfx.fillRect(mapX + r.x * sx, mapY + r.y * sy, Math.max(1, r.w * sx), Math.max(1, r.h * sy));
         }
